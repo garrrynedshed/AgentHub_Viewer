@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentHub guide</title>
+<meta name="description" content="How to use the AgentHub Windows app, with screenshots of every view.">
+<style>
+:root{color-scheme:dark;--bg:#0d1018;--panel:#141925;--line:#272f40;--muted:#a7b3c7;--text:#edf2fc;--accent:#79e0c6}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+a{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+header{border-bottom:1px solid var(--line);background:#111520;padding:14px 24px;display:flex;gap:8px 20px;flex-wrap:wrap;align-items:center}
+.brand{font-weight:700;font-size:20px;color:var(--text);text-decoration:none;margin-right:auto}
+.brand span{color:var(--accent)}
+.page{max-width:1240px;margin:auto;padding:32px 24px 64px;display:grid;grid-template-columns:190px minmax(0,1fr);gap:48px}
+nav{position:sticky;top:24px;align-self:start;font-size:14px}
+nav a{display:block;padding:5px 0;color:var(--muted);text-decoration:none}
+nav a:hover{color:var(--accent)}
+nav .sub{padding-left:14px}
+h1{font-size:38px;line-height:1.15;margin:0 0 10px;letter-spacing:-.02em}
+h2{font-size:26px;line-height:1.25;margin:56px 0 12px}
+h3{font-size:19px;margin:36px 0 6px}
+p,ul,ol,table{max-width:72ch}
+p{margin:0 0 14px}
+.note{color:var(--muted)}
+li{margin:6px 0}
+ul,ol{padding-left:22px}
+img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin:18px 0}
+code,kbd{font:14px Consolas,ui-monospace,monospace;background:#1d2636;border-radius:4px;padding:2px 6px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:9px 14px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+@media(max-width:820px){.page{grid-template-columns:minmax(0,1fr);gap:24px;padding:24px 16px 48px}nav{position:static;columns:2}h1{font-size:31px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+<a class="brand" href="../index.html">Agent<span>Hub</span></a>
+<a href="../index.html">Open the viewer</a>
+<a href="https://github.com/garrrynedshed/AgentHub_Viewer">View on GitHub</a>
+</header>
+<div class="page">
+<nav aria-label="Guide sections">
+<a href="#start">Start the app</a>
+<a href="#office">Live office</a>
+<a href="#work">Live work</a>
+<a href="#request">Answer a request</a>
+<a href="#management">Management</a>
+<a class="sub" href="#overview">Overview</a>
+<a class="sub" href="#assignments">Assignments</a>
+<a class="sub" href="#requirements">Requirements</a>
+<a class="sub" href="#usage">AI usage</a>
+<a class="sub" href="#agents">Agents</a>
+<a class="sub" href="#activity">Activity</a>
+<a href="#keys">Keyboard shortcuts</a>
+<a href="#problems">If something looks wrong</a>
+<a href="#privacy">Privacy</a>
+</nav>
+<main>
+<h1>AgentHub guide</h1>
+<p>How to use the AgentHub Windows app.</p>
+<p class="note">The screenshots use a made-up team and made-up projects. Click one to see it full size.</p>
+
+<h2 id="start">Start the app</h2>
+<ol>
+<li>Download or clone the <a href="https://github.com/garrrynedshed/AgentHub_Viewer">AgentHub_Viewer repository</a>.</li>
+<li>Keep a checkout of SimulationDev App in the same parent folder, or set the <code>AGENTHUB_PROJECT</code> environment variable to its full path.</li>
+<li>Open <code>AgentHub.exe</code>. The app is not code-signed, so Windows may ask you to confirm the first time.</li>
+</ol>
+<p>The app starts the watcher that reads your local Codex and Claude Code sessions. The first update can take about 20 seconds. The label at the top right then changes to <strong>Live</strong>.</p>
+
+<h2 id="office">Live office</h2>
+<a href="screenshots/live-office.png"><img src="screenshots/live-office.png" width="1280" height="880" alt="The floor plan, agent list, agent details and activity feed"></a>
+<ul>
+<li><strong>Workspaces:</strong> each card along the top is a project. Click one to see its agents.</li>
+<li><strong>Floor plan:</strong> each square is an agent role, in the room that matches its job. Agents that are working together move to the meeting room. Point at a square for a summary, or click it for details.</li>
+<li><strong>Agents:</strong> the list shows each role's status and when it was last active. A green dot means working, amber means collaborating or waiting for you, and gray means inactive.</li>
+<li><strong>Details:</strong> the panel at the lower right shows current work and completed turns. Click a turn to read its result.</li>
+<li><strong>Activity and Assignments:</strong> the panel at the bottom lists recent events, which you can filter by agent, or the project's assignments.</li>
+</ul>
+
+<h2 id="work">Live work</h2>
+<p>Click <strong>Live work</strong> above the floor plan to follow one agent. You see its messages, the commands and tools it uses, and the results, newest first. The view checks for new steps every two seconds.</p>
+<a href="screenshots/live-work.png"><img loading="lazy" src="screenshots/live-work.png" width="1280" height="880" alt="The steps an agent has taken, newest first"></a>
+<p>Use the buttons at the top to switch between agents that are working now. Choose any other agent in the list to see its latest session.</p>
+<p>Messages between Codex agents are encrypted in their logs, so they show as "(encrypted)".</p>
+
+<h2 id="request">Answer a request</h2>
+<p>An amber banner appears when an agent needs your input or approval. Click it to go to that agent. If several are waiting, each click moves to the next one.</p>
+<a href="screenshots/request.png"><img loading="lazy" src="screenshots/request.png" width="1280" height="880" alt="A designer waiting for an answer, with a Respond in Codex button"></a>
+<p>For a Codex agent, the button in the details panel opens its thread in Codex. For a Claude agent, the panel names the session to answer in.</p>
+
+<h2 id="management">Management</h2>
+<p>Click <strong>Management</strong> at the top. Rows with an arrow open to show more.</p>
+<h3 id="overview">Overview</h3>
+<p>Pending requests, project KPIs, what each workspace is doing, and whether its Git branch is up to date.</p>
+<a href="screenshots/management-overview.png"><img loading="lazy" src="screenshots/management-overview.png" width="1280" height="880" alt="The Overview page"></a>
+<h3 id="assignments">Assignments</h3>
+<p>How much assigned work is complete, by agent and by assignment.</p>
+<a href="screenshots/management-assignments.png"><img loading="lazy" src="screenshots/management-assignments.png" width="1280" height="880" alt="The Assignments page with one agent's tasks open"></a>
+<h3 id="requirements">Requirements</h3>
+<p>Must-have requirements that still need work. Choose <strong>All requirements</strong> for the full list, or open a row to see which agents contributed.</p>
+<a href="screenshots/management-requirements.png"><img loading="lazy" src="screenshots/management-requirements.png" width="1280" height="880" alt="The Requirements page with one requirement open"></a>
+<h3 id="usage">AI usage</h3>
+<p>Recorded AI tokens for each agent. <strong>Update token usage</strong> collects new totals. It needs the local host described in the <a href="https://github.com/garrrynedshed/AgentHub_Viewer#readme">main README</a>.</p>
+<a href="screenshots/management-usage.png"><img loading="lazy" src="screenshots/management-usage.png" width="1280" height="880" alt="The AI usage page"></a>
+<h3 id="agents">Agents</h3>
+<p>Every agent role with its current work, then the latest result from each session.</p>
+<a href="screenshots/management-agents.png"><img loading="lazy" src="screenshots/management-agents.png" width="1280" height="880" alt="The Agents page"></a>
+<h3 id="activity">Activity</h3>
+<p>Deliveries and their review status, then recent activity across all workspaces.</p>
+<a href="screenshots/management-activity.png"><img loading="lazy" src="screenshots/management-activity.png" width="1280" height="880" alt="The Activity page"></a>
+
+<h2 id="keys">Keyboard shortcuts</h2>
+<div class="scroll"><table>
+<thead><tr><th>Key</th><th>Live office</th><th>Management</th></tr></thead>
+<tbody>
+<tr><td><kbd>M</kbd></td><td>Open Management</td><td>Return to Live office</td></tr>
+<tr><td><kbd>L</kbd></td><td>Switch between Floor plan and Live work</td><td></td></tr>
+<tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a workspace</td><td>Choose a page (1 to 6)</td></tr>
+<tr><td>Up and Down</td><td>Choose an agent</td><td>Scroll</td></tr>
+<tr><td>Page Up and Page Down</td><td></td><td>Scroll faster</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="problems">If something looks wrong</h2>
+<ul>
+<li><strong>"Waiting for the first agent snapshot" does not go away:</strong> the watcher cannot find SimulationDev App. Check step 2 of <a href="#start">Start the app</a>.</li>
+<li><strong>"Disconnected":</strong> updates have stopped. The app tries to restart the watcher every 30 seconds.</li>
+<li><strong>A busy agent shows "No recent activity":</strong> it has not logged anything for two minutes, often because it is waiting for a long command.</li>
+<li><strong>A Claude chat is missing:</strong> the app tracks Codex sessions and the subagents that Claude Code starts, not main Claude chats.</li>
+</ul>
+
+<h2 id="privacy">Privacy</h2>
+<p>The app reads session records on your computer and does not upload them. <code>office-state.js</code> can contain chat and assignment history, so keep it out of anything you share. Check your own screenshots before you post them.</p>
+</main>
+</div>
+</body>
+</html>

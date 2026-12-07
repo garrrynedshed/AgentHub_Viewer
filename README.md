@@ -7,6 +7,8 @@ Open `index.html` to see the five configured roles: Designer, Programmer, Projec
 
 ## Windows app
 
+See the [guide with screenshots](guide/README.md).
+
 `AgentHub.exe` is a native C++ app for Windows 10 and 11. It shows the live office, each agent's work as it happens, and the management pages in one window.
 
 Keep a local checkout of SimulationDev App next to this repository, or set the `AGENTHUB_PROJECT` environment variable to its full path. Then open `AgentHub.exe` from this folder. It starts the watcher for you. The app is not code-signed, so Windows may ask you to confirm the first time.
