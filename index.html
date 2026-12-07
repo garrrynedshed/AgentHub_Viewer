@@ -1,0 +1,25 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentHub · Office View</title>
+<link rel="stylesheet" href="styles.css">
+<script src="dashboard.js" defer></script><script src="management.js" defer></script><script src="office.js" defer></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="./index.html"><span class="logo">▦</span> Agent<span>Hub</span></a><span class="divider"></span><span class="workspace">Workspace <span> / </span> <b id="workspace-name">SimulationDev</b></span><span class="live"><i></i> <span id="simulation-state">Connecting…</span></span></header>
+<main><nav class="tabs" aria-label="Workspace views"><button id="office-tab" aria-pressed="true">Live office</button><button id="management-tab" aria-pressed="false">Management</button></nav><div id="office-view">
+<section class="intro"><div><div class="eyebrow">WORKSPACE / 01</div><h1>Office View</h1><p>Follow your agents as they work, meet, and move through the office.</p></div><button class="button" id="play">Ⅱ &nbsp; Pause updates</button></section>
+<section class="panel floors"><div class="panel-head">Workspace floors</div><div id="floor-list" aria-label="Workspace floors"></div></section><div class="layout">
+<section class="panel office"><div class="panel-head"><div><span class="accent">▧</span> Floor plan</div><div class="floor" id="floor-number">LEVEL 01</div></div>
+<div class="viewport" id="viewport"><div class="map" id="map"><canvas id="plan" width="832" height="496" aria-label="Top-down office with five offices, a meeting room, and a central hallway"></canvas><div id="markers"></div></div></div>
+<div class="map-footer"><div class="legend"><span><i class="working"></i> Working</span><span><i class="meeting"></i> Collaborating</span><span><i class="idle"></i> Inactive</span></div><div class="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset zoom">100%</button><button id="plus" aria-label="Zoom in">+</button></div></div></section>
+<aside class="panel team"><div class="panel-head"><div><span class="accent">◉</span> Agents</div><span class="count" id="count">5</span></div><div id="agents"></div><div id="details" class="details"></div></aside>
+<section class="panel activity"><div class="panel-head">Floor assignments</div><div id="floor-work" class="work-board"></div></section><section class="panel activity"><div class="panel-head"><div><span class="accent">↯</span> Activity feed</div><span class="floor">RECENT ACTIVITY</span></div><div id="office-filters" class="activity-filters"></div><ul id="feed" aria-live="polite"></ul></section>
+</div>
+</div><section id="management-view" hidden><div class="intro"><div><div class="eyebrow" id="management-workspace">SIMULATIONDEV</div><h1>Workspace overview</h1><p id="asof">Waiting for the project watcher…</p></div></div><section class="panel"><div class="panel-head">GitHub status agent</div><p class="scope-summary">Checks local branches against their last fetched reference every minute.</p><div id="git-checks"></div></section><section class="panel"><div class="panel-head">All workspaces</div><div id="portfolio-summary"></div></section><section class="panel"><div class="panel-head">Assignments across workspaces</div><div id="management-work" class="work-board"></div></section><section class="panel"><div class="panel-head">Agent task completion</div><div id="completion-charts"></div></section><h2 id="primary-metrics-title"></h2><div class="metrics" id="metrics"></div>
+<section class="panel" aria-labelledby="assignments-title">
+<div class="panel-head"><span id="assignments-title">Agent assignments and AI usage</span><button class="button" id="update-usage" hidden>Update token usage</button></div>
+<div class="usage-body"><p id="task-scope"></p><strong id="token-total"></strong><p id="token-coverage"></p><p id="update-status" role="status"></p><p id="data-issues"></p></div>
+<div id="workload-table"></div></section><section class="panel"><div class="panel-head"><label for="scope-filter">Project scope</label><select class="button" id="scope-filter"><option value="unmet">Unmet must-haves</option><option value="all">All requirements</option></select></div><p class="scope-summary" id="scope-summary"></p><div id="requirement-table"></div><div id="requirement-detail" class="details" hidden></div></section><section class="panel"><div class="panel-head">Pending requests</div><div id="approval-inbox" class="details"></div></section><section class="panel"><div class="panel-head">Agent directory</div><div id="directory"></div></section><section class="panel activity"><div class="panel-head">Recent activity</div><div id="management-filters" class="activity-filters"></div><ul id="management-feed"></ul></section><section class="panel"><div class="panel-head">Agent task summaries</div><div id="task-table"></div></section><section class="panel"><div class="panel-head">Deliveries</div><div id="delivery-table"></div></section></section></main>
+</body></html>
