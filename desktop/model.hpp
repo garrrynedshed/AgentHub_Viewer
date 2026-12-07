@@ -1,0 +1,69 @@
+// What the window shows, worked out from the watcher's snapshot.
+// The rules follow office.js so both views agree.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+struct Turn { std::string task, summary, session; std::vector<std::string> requirements; int64_t time = 0; };
+struct Request { std::string kind, text; };
+struct Session {
+    std::string id, name, role, workspace, task, firstTask, action, lastResult, parent, parentSession;
+    bool active = false;
+    int64_t time = 0, handoff = 0;
+    Request request;               // Empty text means nothing is pending.
+    std::vector<Turn> history;
+    std::vector<std::string> references;
+    int completed = -1, stopped = -1;
+    std::string label() const;     // "Gauss · Codex · 3519f"
+    bool codex() const;            // Has a thread id that Codex can open.
+};
+struct Event { int64_t time = 0; std::string actor, peer, sharedTask; bool delegation = false; };
+struct Task { std::string id, owner, title, status, role, sharedTask; int64_t tokens = -1; };
+struct Requirement { std::string id, title; bool proven = false; std::string priority, blocker; int score = 0; std::vector<std::string> remaining; };
+struct Delivery { std::string date, title, status; };
+struct Tokens { std::string owner; bool named = false; int64_t total = -1; };  // -1: not measured
+struct Dashboard { std::string scope, coverage; std::vector<std::string> issues; std::vector<Tokens> tokens; int64_t asOf = 0; int gate = -1; };
+struct Git { bool known = false; std::string branch, status; int changes = -1; int64_t checked = 0; };
+struct Project { std::string path; std::vector<Task> tasks; Git git; std::vector<Requirement> requirements; bool hasLedger = false; };
+struct Snapshot {
+    int64_t updated = 0;
+    std::string primary;
+    std::vector<Session> sessions;
+    std::vector<Event> events;
+    std::vector<Project> projects;
+    std::vector<Requirement> requirements;  // Of the primary workspace, like the next three.
+    std::vector<Delivery> deliveries;
+    Dashboard dashboard;
+    int confidence = -1;
+};
+
+struct Agent {                     // One role on a floor, with all its sessions.
+    std::string id, name, status, partner, shared;
+    std::vector<const Session*> members, working, requests;
+    std::vector<const Turn*> history;
+    int64_t time = 0;
+    int room = 5;
+    const Git* git = nullptr;
+};
+struct Record { int64_t time = 0; std::string note, shared; std::vector<const Session*> people; };
+struct Floor { std::string path, name; std::vector<std::string> active; };
+struct Waiting { std::string workspace, agent, name; };
+struct View {                      // Points into the Snapshot it was built from.
+    bool fresh = false;
+    std::string workspace;
+    std::vector<Floor> floors;
+    std::vector<Agent> agents;
+    std::vector<Record> records;
+    std::vector<Task> tasks;
+    std::vector<Waiting> waiting;  // Across every workspace.
+};
+
+int64_t parseTime(const std::string& iso);      // Unix milliseconds, 0 if unreadable.
+std::string plainText(const std::string& raw);
+std::string workspaceName(const std::string& path);
+Snapshot readSnapshot(const std::string& file); // Throws on malformed input.
+std::vector<Agent> groupAgents(const Snapshot& s, const std::string& workspace, bool fresh, int64_t now);
+std::vector<Record> activity(const Snapshot& s, const std::string& workspace);  // Newest first.
+View buildView(const Snapshot& s, const std::string& workspace, int64_t now);

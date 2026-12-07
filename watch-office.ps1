@@ -104,7 +104,9 @@ while ($true) {
       $result=''
       $request=$null
       $time=$metaFile.LastWriteTimeUtc.ToString('o')
-      foreach ($line in [IO.File]::ReadLines($log)) {
+      # An agent may be writing this log right now. Try again on the next pass.
+      try { $lines=[IO.File]::ReadAllLines($log) } catch { if ($claudeCache[$log]) { $agents+=$claudeCache[$log].agent }; continue }
+      foreach ($line in $lines) {
         try { $msg=$line | ConvertFrom-Json } catch { continue }
         if ($msg.timestamp) { $time=$msg.timestamp }
         foreach ($part in @($msg.message.content)) {
@@ -162,7 +164,10 @@ while ($true) {
   $deliveries=$primary.deliveries
   $confidence=$primary.confidence
   $data=@{dashboard=$management.dashboard;portfolio=$portfolio;primaryWorkspace=$root;confidence=$confidence;requirements=$requirements;deliveries=$deliveries;agents=$agents;events=$events;updated=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Depth 5 -Compress
-  [IO.File]::WriteAllText("$output.tmp","window.officeSnapshot = $data;")
-  if ([IO.File]::Exists($output)) { [IO.File]::Replace("$output.tmp",$output,"$output.previous"); [IO.File]::Delete("$output.previous") } else { [IO.File]::Move("$output.tmp",$output) }
+  # A page reading the snapshot can block the swap. Keep the old one and retry on the next pass.
+  try {
+    [IO.File]::WriteAllText("$output.tmp","window.officeSnapshot = $data;")
+    if ([IO.File]::Exists($output)) { [IO.File]::Replace("$output.tmp",$output,"$output.previous"); [IO.File]::Delete("$output.previous") } else { [IO.File]::Move("$output.tmp",$output) }
+  } catch {}
   Start-Sleep -Seconds 2
 }

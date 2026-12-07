@@ -1,0 +1,289 @@
+#include "model.hpp"
+#include "json.hpp"
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <set>
+
+using std::string;
+using std::vector;
+
+static const char* const noDetails = "Assignment details unavailable";
+
+static string lower(string s) { for (char& c : s) c = char(std::tolower((unsigned char)c)); return s; }
+static bool has(const string& s, const char* part) { return s.find(part) != string::npos; }
+static bool starts(const string& s, const char* prefix) { return s.rfind(prefix, 0) == 0; }
+static string capital(string s) { if (!s.empty()) s[0] = char(std::toupper((unsigned char)s[0])); return s; }
+
+int64_t parseTime(const string& t) {
+    int y, mo, d, h, mi, s, used = 0;
+    if (std::sscanf(t.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &y, &mo, &d, &h, &mi, &s, &used) != 6) return 0;
+    size_t i = used;
+    int ms = 0;
+    if (i < t.size() && t[i] == '.') {
+        int scale = 100;
+        for (++i; i < t.size() && std::isdigit((unsigned char)t[i]); ++i, scale /= 10) ms += (t[i] - '0') * scale;
+    }
+    int oh = 0, om = 0, sign = 0;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-') && std::sscanf(t.c_str() + i + 1, "%2d:%2d", &oh, &om) == 2) sign = t[i] == '+' ? 1 : -1;
+    // Days since 1970 in the Gregorian calendar.
+    int64_t yy = y - (mo <= 2), era = yy / 400, yoe = yy - era * 400;
+    int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    return ((days * 24 + h) * 60 + mi - sign * (oh * 60 + om)) * 60000 + s * 1000 + ms;
+}
+
+// Drops encrypted message bodies and Markdown marks, and joins everything on one line.
+string plainText(const string& raw) {
+    string out;
+    for (size_t i = 0; i < raw.size();) {
+        if (raw.compare(i, 5, "gAAAA") == 0) {
+            while (i < raw.size() && (std::isalnum((unsigned char)raw[i]) || raw[i] == '_' || raw[i] == '=' || raw[i] == '-')) ++i;
+            continue;
+        }
+        if (raw.compare(i, 2, "](") == 0) {  // [label](address) keeps the label.
+            size_t open = out.rfind('[');
+            if (open != string::npos) {
+                out.erase(open, 1);
+                size_t end = raw.find(')', i);
+                i = end == string::npos ? raw.size() : end + 1;
+                continue;
+            }
+        }
+        if (raw.compare(i, 2, "**") == 0) { i += 2; continue; }
+        if (raw[i] == '`') { ++i; continue; }
+        if (std::isspace((unsigned char)raw[i])) { if (!out.empty() && out.back() != ' ') out += ' '; ++i; continue; }
+        out += raw[i++];
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    string low = lower(out);
+    if (starts(low, "awaiting a recorded assignment") || starts(low, "please implement the plan")) return "";
+    if (starts(out, "<") && out.find('>') != string::npos && out.find('>') > 1) return "";
+    if (starts(low, "please ")) out.erase(0, 7);
+    return capital(out);
+}
+
+string workspaceName(const string& path) { return path.substr(path.find_last_of("\\/") + 1); }
+
+string Session::label() const {
+    return name + " · " + (starts(id, "agent-") ? "Claude" : "Codex") + " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
+}
+bool Session::codex() const {
+    return id.size() == 36 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) || c == '-'; });
+}
+
+// Splits on anything outside letters, digits, "_" and "-".
+static vector<string> words(const string& s) {
+    vector<string> out(1);
+    for (char c : s)
+        if (std::isalnum((unsigned char)c) || c == '_' || c == '-') out.back() += c;
+        else if (!out.back().empty()) out.emplace_back();
+    if (out.back().empty()) out.pop_back();
+    return out;
+}
+
+// Scores arrive as numbers or as text, depending on which register was read.
+static int64_t whole(const Json& v, int64_t none = -1) {
+    return v.type == Json::Number ? int64_t(v.number) : v.str().empty() ? none : std::strtoll(v.str().c_str(), nullptr, 10);
+}
+static vector<string> strings(const Json& v) {
+    vector<string> out;
+    if (!v.str().empty()) out.push_back(v.str());
+    for (auto& x : v.array) out.push_back(x.str());
+    return out;
+}
+static vector<Requirement> readRequirements(const Json& list) {
+    vector<Requirement> out;
+    for (auto* r : list.items())
+        out.push_back({(*r)["id"].str(), (*r)["title"].str(), (*r)["proven"].truthy(), (*r)["priority"].str(), (*r)["blocker"].str(), int(whole((*r)["score"], 0)), strings((*r)["remaining"])});
+    return out;
+}
+
+Snapshot readSnapshot(const string& file) {
+    size_t a = file.find('{'), b = file.rfind('}');
+    if (a == string::npos || b == string::npos || b < a) throw std::runtime_error("Snapshot is empty");
+    const Json root = Json::parse(file.substr(a, b - a + 1));
+    Snapshot s;
+    s.updated = parseTime(root["updated"].str());
+    s.primary = root["primaryWorkspace"].str();
+    s.requirements = readRequirements(root["requirements"]);
+    s.confidence = int(whole(root["confidence"]));
+    for (auto* x : root["deliveries"].items()) s.deliveries.push_back({(*x)["date"].str(), (*x)["title"].str(), (*x)["status"].str()});
+    const Json& board = root["dashboard"];
+    s.dashboard = {board["scope"].str(), board["coverage"].str(), strings(board["issues"]), {}, parseTime(board["asOfUtc"].str()), int(whole(board["gate"]))};
+    for (auto* x : board["tokens"].items()) s.dashboard.tokens.push_back({(*x)["owner"].str(), (*x)["owner"].type == Json::String, whole((*x)["total"])});
+    for (auto* p : root["portfolio"].items()) {
+        Project project;
+        project.path = (*p)["path"].str();
+        project.requirements = readRequirements((*p)["requirements"]);
+        project.hasLedger = (*p)["hasLedger"].truthy();
+        for (auto* t : (*p)["tasks"].items())
+            project.tasks.push_back({(*t)["id"].str(), (*t)["owner"].str(), (*t)["title"].str(), (*t)["status"].str(), (*t)["role"].str(), (*t)["sharedTask"].str(), whole((*t)["tokensUsed"])});
+        const Json& g = (*p)["git"];
+        if (g.type == Json::Object)
+            project.git = {true, g["branch"].str(), g["status"].str(), g["changes"].type == Json::Number ? int(g["changes"].number) : -1, parseTime(g["checked"].str())};
+        s.projects.push_back(project);
+    }
+    for (auto* e : root["events"].items())
+        s.events.push_back({parseTime((*e)["time"].str()), (*e)["actor"].str(), (*e)["peer"].str(), plainText((*e)["sharedTask"].str()), (*e)["delegation"].truthy()});
+    for (auto* j : root["agents"].items()) {
+        const Json& v = *j;
+        Session x;
+        x.id = v["id"].str(); x.role = v["role"].str(); x.name = v["name"].str();
+        if (x.role.empty()) x.role = "Agent";
+        if (x.name.empty()) x.name = x.role;
+        x.workspace = v["workspace"].str().empty() ? s.primary : v["workspace"].str();
+        x.parent = v["parent"].str(); x.parentSession = v["parentSession"].str();
+        x.active = v["active"].truthy();
+        x.time = parseTime(v["time"].str()); x.handoff = parseTime(v["handoff"].str());
+        x.request = {v["request"]["kind"].str(), v["request"]["text"].str()};
+
+        const vector<Task>* tasks = nullptr;
+        for (auto& p : s.projects) if (p.path == x.workspace) tasks = &p.tasks;
+        // An assignment that names exactly one ledger task is shown by that task's title.
+        auto title = [&](const string& raw) {
+            string text = plainText(raw);
+            const Task* match = nullptr;
+            int count = 0;
+            if (tasks) {
+                auto w = words(text);
+                for (auto& t : *tasks) if (!t.id.empty() && std::find(w.begin(), w.end(), t.id) != w.end()) { match = &t; ++count; }
+            }
+            return count == 1 ? match->title : text;
+        };
+        x.task = title(v["task"].str());
+        if (x.task.empty()) {
+            string owner = x.name == "Project lead" ? "pm" : lower(x.name);
+            if (tasks) for (auto& t : *tasks)
+                if (lower(t.owner) == owner && (t.status == "active" || t.status == "in progress"))
+                    x.task += (x.task.empty() ? "Assigned in project ledger: " : " · ") + t.title;
+            if (x.task.empty()) x.task = noDetails;
+        }
+        x.firstTask = title(v["firstTask"].str());
+        x.action = plainText(v["action"].str());
+        x.lastResult = plainText(v["lastResult"].str());
+        x.references = strings(v["references"]);
+        x.completed = int(whole(v["completed"]));
+        x.stopped = int(whole(v["stopped"]));
+        for (auto* h : v["history"].items()) {
+            Turn t;
+            t.task = title((*h)["task"].str());
+            if (t.task.empty()) t.task = noDetails;
+            t.summary = plainText((*h)["summary"].str());
+            t.time = parseTime((*h)["time"].str());
+            t.session = x.label();
+            // The watcher's depth limit turns this list into one "R1 R2" string.
+            t.requirements = words((*h)["requirements"].str());
+            for (auto& r : (*h)["requirements"].array) t.requirements.push_back(r.str());
+            x.history.push_back(t);
+        }
+        s.sessions.push_back(x);
+    }
+    return s;
+}
+
+static int roomFor(const string& role) {
+    return has(role, "lead") || has(role, "manager") ? 0 : has(role, "design") ? 1 : has(role, "programm") ? 2 : has(role, "student") ? 3 : 5;
+}
+
+vector<Agent> groupAgents(const Snapshot& s, const string& workspace, bool fresh, int64_t now) {
+    std::map<string, Agent> roles;
+    for (auto& x : s.sessions) if (x.workspace == workspace) roles[lower(x.role)].members.push_back(&x);
+    vector<Agent> out;
+    for (auto& [role, a] : roles) {
+        std::stable_sort(a.members.begin(), a.members.end(), [](auto* l, auto* r) { return l->time > r->time; });
+        a.id = role; a.name = capital(role); a.room = roomFor(role); a.time = a.members[0]->time;
+        bool open = false, handoff = false;
+        for (auto* m : a.members) {
+            open |= m->active;
+            if (fresh && m->active && now - m->time < 120000) { a.working.push_back(m); handoff |= now - m->handoff < 30000; }
+            if (!m->request.text.empty()) a.requests.push_back(m);
+            for (auto& t : m->history) a.history.push_back(&t);
+        }
+        std::stable_sort(a.history.begin(), a.history.end(), [](auto* l, auto* r) { return l->time > r->time; });
+        a.status = !fresh ? "Disconnected" : !a.requests.empty() ? "Awaiting response" : handoff ? "Collaborating" :
+            !a.working.empty() ? "Working" : open ? "No recent activity" : "Idle";
+        out.push_back(a);
+    }
+    std::stable_sort(out.begin(), out.end(), [](auto& l, auto& r) { return l.working.size() > r.working.size(); });
+    return out;
+}
+
+vector<Record> activity(const Snapshot& s, const string& workspace) {
+    std::map<string, const Session*> byId;
+    for (auto& x : s.sessions) if (x.workspace == workspace) byId[x.id] = &x;
+    auto find = [&](const string& id) { auto it = byId.find(id); return it == byId.end() ? nullptr : it->second; };
+    vector<Record> out;
+    for (auto& e : s.events) {
+        const Session* actor = find(e.actor);
+        if (!actor) continue;
+        const Session* peer = find(e.peer);
+        if (!peer && !e.peer.empty())
+            for (auto& x : s.sessions) if (x.workspace == workspace && lower(x.name) == lower(e.peer)) { peer = &x; break; }
+        if (e.peer == "/root" && !actor->parent.empty()) {
+            peer = find(actor->parent);
+            std::set<string> seen;
+            while (peer && find(peer->parent) && seen.insert(peer->id).second) peer = find(peer->parent);
+        }
+        Record r;
+        r.time = e.time;
+        r.people.push_back(actor);
+        if (peer) r.people.push_back(peer);
+        r.shared = !e.sharedTask.empty() ? e.sharedTask : e.delegation ? actor->firstTask : "";
+        r.note = e.delegation ? (peer ? peer->name : "Project lead") + " assigned work to " + actor->name
+                              : actor->name + " sent an update" + (peer ? " to " + peer->name : "");
+        if (!r.shared.empty()) r.note += " · " + r.shared;
+        out.push_back(r);
+    }
+    for (auto& x : s.sessions) if (x.workspace == workspace)
+        for (auto& t : x.history) out.push_back({t.time, x.name + " completed a turn · " + t.task, "", {&x}});
+    std::stable_sort(out.begin(), out.end(), [](auto& l, auto& r) { return l.time > r.time; });
+    return out;
+}
+
+View buildView(const Snapshot& s, const string& workspace, int64_t now) {
+    View v;
+    v.fresh = now - s.updated < 15000;
+    std::set<string> paths;
+    for (auto& x : s.sessions) paths.insert(x.workspace);
+    paths.erase(s.primary);
+    vector<string> ordered(paths.begin(), paths.end());
+    if (!s.primary.empty()) ordered.insert(ordered.begin(), s.primary);
+    if (ordered.empty()) return v;
+    v.workspace = std::find(ordered.begin(), ordered.end(), workspace) != ordered.end() ? workspace : ordered[0];
+
+    for (auto& path : ordered) {
+        auto agents = groupAgents(s, path, v.fresh, now);
+        Floor f{path, workspaceName(path), {}};
+        for (auto& a : agents) {
+            if (!a.working.empty() || (v.fresh && !a.requests.empty())) f.active.push_back(a.name);
+            if (!a.requests.empty()) v.waiting.push_back({path, a.id, a.name});
+        }
+        v.floors.push_back(f);
+        if (path == v.workspace) v.agents = std::move(agents);
+    }
+    v.records = activity(s, v.workspace);
+    for (auto& a : v.agents) {
+        for (auto& r : v.records) {
+            if (r.people.size() != 2) continue;
+            bool first = lower(r.people[0]->role) == a.id, second = lower(r.people[1]->role) == a.id;
+            if (!first && !second) continue;
+            a.partner = r.people[first ? 1 : 0]->name;
+            a.shared = r.shared;
+            if (v.fresh && now - r.time < 30000 && a.requests.empty()) a.status = "Collaborating";
+            break;
+        }
+        if (a.status == "Collaborating") a.room = 4;
+    }
+    for (auto& p : s.projects) {
+        if (p.path != v.workspace) continue;
+        v.tasks = p.tasks;
+        std::stable_partition(v.tasks.begin(), v.tasks.end(), [](auto& t) { return t.status != "complete"; });
+        if (!p.git.known) continue;
+        Agent g;
+        g.id = "github-status"; g.name = "GitHub status"; g.status = v.fresh ? "Monitoring" : "Disconnected";
+        g.time = p.git.checked; g.git = &p.git;
+        v.agents.push_back(g);
+    }
+    return v;
+}

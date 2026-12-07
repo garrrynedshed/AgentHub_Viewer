@@ -5,7 +5,25 @@ Agent Hub shows the SimulationDev App team on an office floor and tracks local a
 
 Open `index.html` to see the five configured roles: Designer, Programmer, Project Manager, Student, and Visual Designer. Their definitions are included in `.codex/agents` and `.claude/agents`. The definitions are for use in SimulationDev App and refer to that project's files.
 
-## Live activity on Windows
+## Windows app
+
+`AgentHub.exe` is a native C++ app for Windows 10 and 11. It shows the live office, each agent's work as it happens, and the management pages in one window.
+
+Keep a local checkout of SimulationDev App next to this repository, or set the `AGENTHUB_PROJECT` environment variable to its full path. Then open `AgentHub.exe` from this folder. It starts the watcher for you. The app is not code-signed, so Windows may ask you to confirm the first time.
+
+**Update token usage** needs the local host described below to be running.
+
+The source is in `desktop`. To build it, close the app and run:
+
+```powershell
+winget install BrechtSanders.WinLibs.POSIX.UCRT
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1
+```
+
+## Live activity in the browser
 
 Keep a local checkout of SimulationDev App next to this repository, or set `AGENTHUB_PROJECT` in PowerShell to its full path. From this repository, start the watcher:
 
