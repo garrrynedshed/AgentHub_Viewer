@@ -627,6 +627,8 @@ static void paint() {
     string pause = paused ? "Resume updates" : "Pause updates";
     float x = W - 16 - buttonWidth(pause);
     button(pause, x, 13, [] { paused = !paused; if (!paused) tick(); redraw(); });
+    x -= buttonWidth("Guide") + 8;
+    button("Guide", x, 13, [] { ShellExecuteW(window, L"open", L"https://garrrynedshed.github.io/AgentHub_Viewer/guide/", nullptr, nullptr, SW_SHOWNORMAL); });
     x -= measure(state, Small).width + 16;
     text(state, x, 18, 200, Small, stateInk);
     dot(x - 10, 26, 3.5f, stateInk);
