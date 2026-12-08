@@ -5,6 +5,18 @@ Agent Hub shows the SimulationDev App team on an office floor and tracks local a
 
 Open `index.html` to see the five configured roles: Designer, Programmer, Project Manager, Student, and Visual Designer. Their definitions are included in `.codex/agents` and `.claude/agents`. The definitions are for use in SimulationDev App and refer to that project's files.
 
+## December 8, 2026 development recap
+
+The team built and tested these changes in the local AgentHub Viewer v2 workspace. This recap documents that development build. The downloadable executable in this repository is from an earlier revision.
+
+- **Agent Studio.** Customize and preview a worker type's ThatAI badge, save it across office floors, and use **Find on the office floor** to select a matching agent. Skill cards show role summaries and their sources.
+- **Claude Code and Codex activity.** Role details show each session's provider, assignment, and latest update in plain language. **View live work** and **View latest work** show states such as running a command, waiting for input, or finishing a turn. The watcher recognizes newer Codex session metadata and discovers Claude Code main and subagent sessions across the configured and discovered workspaces.
+- **Roles and delegation.** The local viewer includes six SimulationDev App Codex role definitions, including GitHub. The live office shows which Codex session delegated work and which sessions it delegated to.
+- **Skills across tools.** The Codex tab lists role instructions and skills from workspace and personal folders. **Current work** and **Live work** show recorded skill loads and successful reads for the current Codex turn. **Enable for Claude Code** writes a project-local skill reference and configures an existing Claude Code role to preload it on its next launch.
+- **Team workflow.** The Project Manager assigns an initiative lead, specialists acknowledge handoffs, and milestone reviews capture decisions and follow-up checks. The R10 Agent Studio pilot used this workflow to resolve a badge-reset design discrepancy.
+
+The native C++ build and tests passed. The team checked the badge workflow and skill tabs in the Windows app, confirmed both providers in the live feed, and tested creation of the Claude Code skill files in a temporary workspace. A live Claude Code launch with the enabled skill remains unverified.
+
 ## Windows app
 
 See the [guide with screenshots](guide/README.md).
