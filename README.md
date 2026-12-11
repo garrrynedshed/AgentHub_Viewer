@@ -31,7 +31,7 @@ At the end of each milestone, the Project Manager and initiative leads review ha
 
 ## December 8, 2026 development recap
 
-The team built and tested these changes in the local AgentHub Viewer v2 workspace. This recap documents that development build. The downloadable executable in this repository is from an earlier revision.
+The team built and tested these changes in the local AgentHub Viewer v2 workspace. This recap documents that development build.
 
 - **Agent Studio.** Customize and preview a worker type's ThatAI badge, save it across office floors, and use **Find on the office floor** to select a matching agent. Skill cards show role summaries and their sources.
 - **Claude Code and Codex activity.** Role details show each session's provider, assignment, and latest update in plain language. **View live work** and **View latest work** show states such as running a command, waiting for input, or finishing a turn. The watcher recognizes newer Codex session metadata and discovers Claude Code main and subagent sessions across the configured and discovered workspaces.
@@ -91,6 +91,6 @@ Open [the local management dashboard](http://127.0.0.1:46831/index.html#manageme
 
 Open **Agent Studio** to change a worker type's ThatAI badge and read its skill card. The **Skills and badge** button in agent details opens the corresponding type. Save applies the look across offices and keeps it after restarting. **Find on the office floor** selects a matching live role. Keep `studio-skills.json` alongside `AgentHub.exe` for skill summaries and source references.
 
-The [Agent Studio design notes](design/hub-agent-studio/notes.md) describe the badge controls and skill sources. See the [badge artwork](design/visual-identity/hub-badges/preview.html) and [feasibility prototype](prototypes/R10-agent-studio/feasibility.md) for the earlier design work.
+The [Agent Studio design notes](https://github.com/garrrynedshed/SimulationDev_App/blob/a1ddf38ee54123c51bd2138411f268cadac43e92/SimulationDev_App/design/hub-agent-studio/notes.md) describe the badge controls and skill sources.
 
 Browse the Hub role definitions for [Claude](https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.claude/agents) and [Codex](https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.codex/agents).
