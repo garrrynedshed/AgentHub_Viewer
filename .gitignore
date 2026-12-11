@@ -1,0 +1,30 @@
+# Generated activity snapshots and local settings can hold session history; they stay on this computer.
+office-state.js
+session-roles.local.json
+# The folders and agents you connected, and your badge choices.
+connections.local.json
+connections.local.json.tmp
+badge-settings.json
+*.local.txt
+# This one is made-up data for a test.
+!prototypes/R12-run-stats/acceptance/activity-log.local.txt
+.claude/settings.local.json
+
+# Idea boards, manager records and window screenshots name agents and show session titles.
+board/
+dashboard/
+design/task-board/evidence/*.png
+prototypes/**/*.png
+# A trial idea file written by a Student during acceptance.
+prototypes/R11-task-board/student-trial/
+# Backups, and the acceptance run's made-up data.
+backup/
+prototypes/living-office/acceptance/run/
+
+# Build output and local hosts.
+/office-state.js.*
+/workspace/bin/
+/workspace/obj/
+/workspace/host/
+/desktop/build/
+__pycache__/
