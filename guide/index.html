@@ -48,6 +48,10 @@ th{color:var(--muted);font-weight:600}
 <nav aria-label="Guide sections">
 <a href="#start">Start the app</a>
 <a href="#office">Live office</a>
+<a class="sub" href="#lounge">Offices and the lounge</a>
+<a class="sub" href="#board">Task board and org chart</a>
+<a class="sub" href="#ideas">Idea board</a>
+<a href="#studio">Agent Studio</a>
 <a href="#work">Live work</a>
 <a href="#request">Answer a request</a>
 <a href="#management">Management</a>
@@ -57,13 +61,21 @@ th{color:var(--muted);font-weight:600}
 <a class="sub" href="#usage">AI usage</a>
 <a class="sub" href="#agents">Agents</a>
 <a class="sub" href="#activity">Activity</a>
+<a class="sub" href="#stats">Agent stats</a>
+<a href="#decides">How AgentHub decides</a>
+<a class="sub" href="#d-status">An agent's status</a>
+<a class="sub" href="#d-rooms">Where an agent goes</a>
+<a class="sub" href="#d-offices">When an office is added</a>
+<a class="sub" href="#d-who">Who decides what</a>
+<a class="sub" href="#d-gate">When work is ready to build</a>
+<a class="sub" href="#d-stats">How Agent stats counts time</a>
 <a href="#keys">Keyboard shortcuts</a>
 <a href="#problems">If something looks wrong</a>
 <a href="#privacy">Privacy</a>
 </nav>
 <main>
 <h1>AgentHub guide</h1>
-<p>How to use the AgentHub Windows app.</p>
+<p>How to use the AgentHub Windows app. It covers AgentHub Viewer v3, as of December 11, 2026.</p>
 <p class="note">The screenshots use a made-up team and made-up projects. Click one to see it full size.</p>
 
 <h2 id="start">Start the app</h2>
@@ -75,46 +87,171 @@ th{color:var(--muted);font-weight:600}
 <p>The app starts the watcher that reads your local Codex and Claude Code sessions. The first update can take about 20 seconds. The label at the top right then changes to <strong>Live</strong>.</p>
 
 <h2 id="office">Live office</h2>
-<a href="screenshots/live-office.png"><img src="screenshots/live-office.png" width="1280" height="880" alt="The floor plan, agent list, agent details and activity feed"></a>
+<a href="screenshots/live-office.png"><img src="screenshots/live-office.png" width="1928" height="1324" alt="The floor plan, agent list, agent details and activity feed"></a>
 <ul>
 <li><strong>Workspaces:</strong> each card along the top is a project. Click one to see its agents.</li>
-<li><strong>Floor plan:</strong> each square is an agent role, in the room that matches its job. Agents that are working together move to the meeting room. Point at a square for a summary, or click it for details.</li>
+<li><strong>Floor plan:</strong> each square is an agent role, in its own office or the room that matches its job. Agents that are working together move to the meeting room, unless they have their own office. Point at a square for a summary, or click it for details.</li>
 <li><strong>Agents:</strong> the list shows each role's status and when it was last active. A green dot means working, amber means collaborating or waiting for you, and gray means inactive.</li>
-<li><strong>Details:</strong> the panel at the lower right shows current work and completed turns. Click a turn to read its result.</li>
+<li><strong>Details:</strong> the panel at the lower right shows current work, the skills a Codex agent loaded, who a Codex session delegated work to, and completed turns. Click a turn to read its result.</li>
 <li><strong>Activity and Assignments:</strong> the panel at the bottom lists recent events, which you can filter by agent, or the project's assignments.</li>
+<li><strong>Pause updates:</strong> stops the app from refreshing. Choose <strong>Resume updates</strong> to catch up.</li>
+</ul>
+<h3 id="lounge">Offices and the lounge</h3>
+<a href="screenshots/lounge.png"><img loading="lazy" src="screenshots/lounge.png" width="1340" height="374" alt="Ada and Ben face to face in the lounge, with an idle agent on the sofa"></a>
+<ul>
+<li><strong>New offices:</strong> ask the Project Manager to give a promoted agent an office, and name the room to put it beside. The app adds it to the floor, with a lounge if you don't have one. Rooms shrink to stay in view.</li>
+<li><strong>Add a room:</strong> click a plus sign. To add several, choose <strong>Place offices</strong> and drag a box over empty cells. The floor holds up to 30 rooms.</li>
+<li><strong>Change a room's type:</strong> click the three dots on a room you added. Choose <strong>Office</strong>, <strong>Meeting room</strong>, <strong>Workshop</strong>, <strong>Lounge</strong> or <strong>Unassigned</strong>.</li>
+<li><strong>Choose where an agent works:</strong> select the agent and click <strong>Assign office</strong>. <strong>Automatic</strong> goes back to the usual room.</li>
+<li><strong>Resize or recolor the floor:</strong> click <strong>Grid setup</strong> and choose a size, or a color set under <strong>Colors</strong>.</li>
+<li><strong>Move or delete a room:</strong> drag a room to another cell. To delete one that was added, click its three dots and choose <strong>Delete room</strong>. A deleted office stays deleted unless the Project Manager records it again.</li>
+<li><strong>Lounge:</strong> an agent that has an agent file in the project goes there two minutes after they finish or stop, and leaves when they get work. Agents sitting there are idle. They aren't talking to each other.</li>
+<li><strong>Lounge sessions:</strong> two or three agents work out an idea together, and the room's sign names them. To start one, ask AgentHub Viewer's Project Manager in Claude Code. Sessions run only when you ask, and they use AI tokens. You get a team idea on the idea board, or the reason there isn't one.</li>
+</ul>
+<h3 id="board">Task board and org chart</h3>
+<p>Point at the TV in the Meeting Room for a summary, or click it to open the <strong>Task board</strong>.</p>
+<ul>
+<li><strong>Project board:</strong> who is working now and which tasks are open, by app and team. Click a person to see them on the floor. It fills in by itself.</li>
+<li><strong>Idea board:</strong> see <a href="#ideas">Idea board</a>.</li>
+</ul>
+<p>Click the chart in the Project Management office to open the <strong>Org chart</strong>. It shows the departments, their agents and the current Project Leads. Use the buttons at the top to filter by app, or by Claude Code and Codex. Click someone who is working to see them on the floor, or anyone else for their rank and promotion history.</p>
+<h3 id="ideas">Idea board</h3>
+<p>Click the TV in the Meeting Room and choose <strong>Idea board</strong>, or click the coffee table in the lounge.</p>
+<a href="screenshots/idea-board.png"><img loading="lazy" src="screenshots/idea-board.png" width="1428" height="1058" alt="Open ideas, completed ideas and ideas not going ahead"></a>
+<ul>
+<li><strong>Open ideas:</strong> selected, under review, posted or parked.</li>
+<li><strong>Completed ideas:</strong> you accepted the finished work.</li>
+<li><strong>Not going ahead:</strong> not selected or withdrawn. Hidden when empty.</li>
+</ul>
+<p>A line such as "Promotion: Ada: Student to Specialist, Dec 1" shows who an idea promoted. If you select a team idea, every agent it names is promoted.</p>
+
+<h2 id="studio">Agent Studio</h2>
+<p>Click <strong>Agent Studio</strong> at the top, or <strong>Skills and badge</strong> in an agent's details. Then choose a worker type on the left.</p>
+<ul>
+<li><strong>Badge:</strong> choose a color, lanyard and background, then <strong>Save badge</strong>. The change shows on every floor and stays after a restart. Colors other types use are not listed.</li>
+<li><strong>Undo:</strong> <strong>Cancel edits</strong> brings back the saved badge. <strong>Reset default</strong> previews the default one, and you still need to save it. If another type uses the default color, yours is kept.</li>
+<li><strong>Find on the office floor:</strong> goes to an agent of that type.</li>
+</ul>
+<p><strong>Role skills</strong>, on the right, has two tabs. <strong>Show sources</strong> adds the files behind each entry.</p>
+<ul>
+<li><strong>Claude Code:</strong> what the role does, plus the Claude Code skills in the folder that holds <code>AgentHub.exe</code>.</li>
+<li><strong>Codex:</strong> the Codex role, plus the skill files from your workspace and personal folders. <strong>Enable for Claude Code</strong> gives that skill to the matching Claude Code role the next time it starts. The role must already have a Claude Code file.</li>
 </ul>
 
 <h2 id="work">Live work</h2>
 <p>Click <strong>Live work</strong> above the floor plan to follow one agent. You see its messages, the commands and tools it uses, and the results, newest first. The view checks for new steps every two seconds.</p>
-<a href="screenshots/live-work.png"><img loading="lazy" src="screenshots/live-work.png" width="1280" height="880" alt="The steps an agent has taken, newest first"></a>
+<a href="screenshots/live-work.png"><img loading="lazy" src="screenshots/live-work.png" width="1928" height="1324" alt="The steps an agent has taken, newest first"></a>
 <p>Use the buttons at the top to switch between agents that are working now. Choose any other agent in the list to see its latest session.</p>
 <p>Messages between Codex agents are encrypted in their logs, so they show as "(encrypted)".</p>
 
 <h2 id="request">Answer a request</h2>
 <p>An amber banner appears when an agent needs your input or approval. Click it to go to that agent. If several are waiting, each click moves to the next one.</p>
-<a href="screenshots/request.png"><img loading="lazy" src="screenshots/request.png" width="1280" height="880" alt="A designer waiting for an answer, with a Respond in Codex button"></a>
+<a href="screenshots/request.png"><img loading="lazy" src="screenshots/request.png" width="1928" height="1324" alt="A designer waiting for an answer, with a Respond in Codex button"></a>
 <p>For a Codex agent, the button in the details panel opens its thread in Codex. For a Claude agent, the panel names the session to answer in.</p>
 
 <h2 id="management">Management</h2>
 <p>Click <strong>Management</strong> at the top. Rows with an arrow open to show more.</p>
 <h3 id="overview">Overview</h3>
 <p>Pending requests, project KPIs, what each workspace is doing, and whether its Git branch is up to date.</p>
-<a href="screenshots/management-overview.png"><img loading="lazy" src="screenshots/management-overview.png" width="1280" height="880" alt="The Overview page"></a>
+<a href="screenshots/management-overview.png"><img loading="lazy" src="screenshots/management-overview.png" width="1266" height="873" alt="The Overview page"></a>
 <h3 id="assignments">Assignments</h3>
 <p>How much assigned work is complete, by agent and by assignment.</p>
-<a href="screenshots/management-assignments.png"><img loading="lazy" src="screenshots/management-assignments.png" width="1280" height="880" alt="The Assignments page with one agent's tasks open"></a>
+<a href="screenshots/management-assignments.png"><img loading="lazy" src="screenshots/management-assignments.png" width="1266" height="873" alt="The Assignments page with one agent's tasks open"></a>
 <h3 id="requirements">Requirements</h3>
 <p>Must-have requirements that still need work. Choose <strong>All requirements</strong> for the full list, or open a row to see which agents contributed.</p>
-<a href="screenshots/management-requirements.png"><img loading="lazy" src="screenshots/management-requirements.png" width="1280" height="880" alt="The Requirements page with one requirement open"></a>
+<a href="screenshots/management-requirements.png"><img loading="lazy" src="screenshots/management-requirements.png" width="1266" height="873" alt="The Requirements page with one requirement open"></a>
 <h3 id="usage">AI usage</h3>
-<p>Recorded AI tokens for each agent. <strong>Update token usage</strong> collects new totals. It needs the local host described in the <a href="https://github.com/garrrynedshed/AgentHub_Viewer#readme">main README</a>.</p>
-<a href="screenshots/management-usage.png"><img loading="lazy" src="screenshots/management-usage.png" width="1280" height="880" alt="The AI usage page"></a>
+<p>Recorded AI tokens for each agent. <strong>Update token usage</strong> collects new totals. It needs the local host described in the <a href="https://github.com/garrrynedshed/AgentHub_Viewer#readme">main README</a>. The picture below uses sample data, which hides that button.</p>
+<a href="screenshots/management-usage.png"><img loading="lazy" src="screenshots/management-usage.png" width="1266" height="873" alt="The AI usage page"></a>
 <h3 id="agents">Agents</h3>
 <p>Every agent role with its current work, then the latest result from each session.</p>
-<a href="screenshots/management-agents.png"><img loading="lazy" src="screenshots/management-agents.png" width="1280" height="880" alt="The Agents page"></a>
+<a href="screenshots/management-agents.png"><img loading="lazy" src="screenshots/management-agents.png" width="1266" height="873" alt="The Agents page"></a>
 <h3 id="activity">Activity</h3>
 <p>Deliveries and their review status, then recent activity across all workspaces.</p>
-<a href="screenshots/management-activity.png"><img loading="lazy" src="screenshots/management-activity.png" width="1280" height="880" alt="The Activity page"></a>
+<a href="screenshots/management-activity.png"><img loading="lazy" src="screenshots/management-activity.png" width="1266" height="873" alt="The Activity page"></a>
+<h3 id="stats">Agent stats</h3>
+<p>How each agent spent its time, and how much it handled. Choose <strong>Today</strong> or <strong>Previous session</strong>.</p>
+<ul>
+<li><strong>Busy:</strong> working on a task, or a lead waiting on its own helpers.</li>
+<li><strong>Waiting:</strong> no open tasks.</li>
+<li><strong>Blocked:</strong> has open tasks but is not working on them. That includes tasks it has not started, as well as waiting for your reply.</li>
+<li><strong>Unknown:</strong> AgentHub was not recording.</li>
+<li><strong>Handled:</strong> finished tasks. Projects without a task list count turns instead, and their waiting and blocked time is unknown. <strong>Not counted</strong> means there is not enough recorded data.</li>
+</ul>
+<a href="screenshots/management-stats.png"><img loading="lazy" src="screenshots/management-stats.png" width="1280" height="880" alt="The Agent stats page"></a>
+
+<h2 id="decides">How AgentHub decides</h2>
+<h3 id="d-status">An agent's status</h3>
+<p>The app works down this list and shows the first status that fits. An agent with several sessions counts as one.</p>
+<div class="scroll"><table>
+<thead><tr><th>Status</th><th>When</th></tr></thead>
+<tbody>
+<tr><td><strong>Disconnected</strong></td><td>No update has arrived for 15 seconds.</td></tr>
+<tr><td><strong>Awaiting response</strong></td><td>It asked you a question, or a Codex agent needs your approval.</td></tr>
+<tr><td><strong>Collaborating</strong></td><td>It exchanged work or messages with another agent in the last 30 seconds.</td></tr>
+<tr><td><strong>Working</strong></td><td>It is in the middle of a turn and logged something in the last two minutes.</td></tr>
+<tr><td><strong>No recent activity</strong></td><td>It is in the middle of a turn but has logged nothing for two minutes.</td></tr>
+<tr><td><strong>Idle</strong></td><td>None of the above.</td></tr>
+</tbody>
+</table></div>
+<p>The app can miss an agent that is waiting for you. Claude Code permission prompts and questions asked in ordinary chat are not recorded as requests, so that agent can show <strong>No recent activity</strong> or <strong>Idle</strong> instead. A Claude Code helper that logs nothing for 15 minutes is treated as no longer working.</p>
+<h3 id="d-rooms">Where an agent goes</h3>
+<p>The first rule that fits wins. While the app is disconnected, nobody moves.</p>
+<ol>
+<li><strong>In a lounge session:</strong> the lounge, or the Meeting Room if there is no lounge.</li>
+<li><strong>Finished or stopped at least two minutes ago:</strong> the lounge, if it has an agent file in the project and none of its helpers is running. Each lounge seats eight. When they are full, the agents that finished most recently get the seats.</li>
+<li><strong>Has an office:</strong> the one you chose with <strong>Assign office</strong>, or the one the Project Manager recorded.</li>
+<li><strong>Collaborating:</strong> the Meeting Room.</li>
+<li><strong>Anyone else:</strong> the room for its role. Leads and managers go to Project Management, designers to Design Studio, programmers to Engineering, students to Student Office, and everyone else to Operations. A promoted agent goes by its new role.</li>
+</ol>
+<h3 id="d-offices">When an office is added</h3>
+<ul>
+<li><strong>Needed:</strong> a promotion, an agent file, and a Project Manager record that names the room to go beside.</li>
+<li><strong>Where:</strong> right of that room, then below, left or above. If all four are taken, the nearest free space.</li>
+<li><strong>Your choice wins:</strong> if you already assigned that agent an office, no room is added.</li>
+<li><strong>Lounges:</strong> one comes with the first office, then with the fifth, ninth and so on, unless you already have enough.</li>
+</ul>
+<h3 id="d-who">Who decides what</h3>
+<div class="scroll"><table>
+<thead><tr><th>Who</th><th>Decides</th></tr></thead>
+<tbody>
+<tr><td><strong>You</strong></td><td>Priorities, requirements, which ideas to select, who is promoted, when a lounge session runs, what is uploaded to GitHub, and whether finished work is accepted.</td></tr>
+<tr><td><strong>Project Manager</strong></td><td>Which Lead-eligible agent leads each project. Records your decisions and reviews evidence.</td></tr>
+<tr><td><strong>Project Lead</strong></td><td>Day-to-day handoffs and how the pieces fit together.</td></tr>
+<tr><td><strong>Specialists</strong></td><td>Methods and checks in their own field.</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Ideas:</strong> agents can post, park or withdraw their own. After that, the Project Manager's newest record of your decision counts.</li>
+<li><strong>Promotions:</strong> Student, then Specialist, then Lead-eligible. Selecting an idea promotes the agents it names.</li>
+</ul>
+<h3 id="d-gate">When work is ready to build</h3>
+<p>The Project Manager scores each requirement out of 100. Each check earns all of its points or none.</p>
+<div class="scroll"><table>
+<thead><tr><th>Check</th><th>Points</th><th>Earned when</th></tr></thead>
+<tbody>
+<tr><td><strong>Clear</strong></td><td>25</td><td>You confirm the written version.</td></tr>
+<tr><td><strong>Testable</strong></td><td>20</td><td>You agree to a test that can be measured.</td></tr>
+<tr><td><strong>Feasible</strong></td><td>25</td><td>There is an approach, an estimate that fits your limits, and a working prototype or similar past work.</td></tr>
+<tr><td><strong>Designed</strong></td><td>10</td><td>You approve the design, or agree none is needed.</td></tr>
+<tr><td><strong>Proven</strong></td><td>20</td><td>The test passes on the real software.</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>The gate:</strong> building starts at 70 points. Below that, it needs a separate yes from you.</li>
+<li><strong>Blockers:</strong> an unresolved blocker holds the score at 60 or less.</li>
+<li><strong>Project confidence:</strong> the lowest score among the must-haves, not the average.</li>
+<li><strong>Changes:</strong> if a requirement changes, you confirm it and its test again.</li>
+<li><strong>Finished:</strong> only when it is proven and you accept it.</li>
+</ul>
+<h3 id="d-stats">How Agent stats counts time</h3>
+<ul>
+<li><strong>One state at a time:</strong> Busy comes first, then Blocked, then Waiting. Anything else is Unknown.</li>
+<li><strong>Leads:</strong> busy while any of their helpers is busy.</li>
+<li><strong>Quiet turns:</strong> a turn with nothing logged for 15 minutes counts as ended at its last entry.</li>
+<li><strong>Gaps:</strong> if AgentHub stops recording for more than a minute, that time is Unknown.</li>
+<li><strong>History:</strong> recorded activity is kept for 30 days.</li>
+</ul>
 
 <h2 id="keys">Keyboard shortcuts</h2>
 <div class="scroll"><table>
@@ -122,22 +259,28 @@ th{color:var(--muted);font-weight:600}
 <tbody>
 <tr><td><kbd>M</kbd></td><td>Open Management</td><td>Return to Live office</td></tr>
 <tr><td><kbd>L</kbd></td><td>Switch between Floor plan and Live work</td><td></td></tr>
-<tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a workspace</td><td>Choose a page (1 to 6)</td></tr>
+<tr><td><kbd>S</kbd></td><td>Open Agent Studio</td><td>Open Agent Studio</td></tr>
+<tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a workspace</td><td>Choose a page (1 to 7)</td></tr>
+<tr><td>Left and Right</td><td></td><td>Agent stats: Today or Previous session</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close the task board or org chart, or stop placing or moving a room</td><td>Return to Live office</td></tr>
 <tr><td>Up and Down</td><td>Choose an agent</td><td>Scroll</td></tr>
 <tr><td>Page Up and Page Down</td><td></td><td>Scroll faster</td></tr>
 </tbody>
 </table></div>
+<p>In Agent Studio, <kbd>Tab</kbd> or Up and Down move between controls, <kbd>Enter</kbd> selects, <kbd>Ctrl+S</kbd> saves the badge, Page Up and Page Down scroll the skills, and <kbd>Esc</kbd> returns to Live office.</p>
 
 <h2 id="problems">If something looks wrong</h2>
 <ul>
 <li><strong>"Waiting for the first agent snapshot" does not go away:</strong> the watcher cannot find SimulationDev App. Check step 2 of <a href="#start">Start the app</a>.</li>
 <li><strong>"Disconnected":</strong> updates have stopped. The app tries to restart the watcher every 30 seconds.</li>
 <li><strong>A busy agent shows "No recent activity":</strong> it has not logged anything for two minutes, often because it is waiting for a long command.</li>
-<li><strong>A Claude chat is missing:</strong> the app tracks Codex sessions and the subagents that Claude Code starts, not main Claude chats.</li>
+<li><strong>A Claude chat is missing:</strong> main chats show as Project lead. The app finds Claude chats in SimulationDev App, its own folder and any folder where you have used Codex.</li>
+<li><strong>"Office waiting":</strong> if the floor is full, delete a room you don't need. If the floor could not be saved, the app keeps trying.</li>
 </ul>
 
 <h2 id="privacy">Privacy</h2>
 <p>The app reads session records on your computer and does not upload them. <code>office-state.js</code> can contain chat and assignment history, so keep it out of anything you share. Check your own screenshots before you post them.</p>
+<section><h2>Agent Studio design preview</h2><p>Download the <a href="https://github.com/garrrynedshed/SimulationDev_App/blob/a1ddf38ee54123c51bd2138411f268cadac43e92/SimulationDev_App/design/hub-agent-studio/mockup.html">Agent Studio mockup</a> using <strong>Download raw file</strong>, then open it in a browser. Choose a worker type, change its badge color, save it and find its marker on the office floor. Edits last for the current preview session. The <a href="https://github.com/garrrynedshed/SimulationDev_App/blob/a1ddf38ee54123c51bd2138411f268cadac43e92/SimulationDev_App/design/hub-agent-studio/notes.md">design notes</a> explain the prototype controls, role summaries and source citations.</p><p>Browse the Hub role definitions for <a href="https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.claude/agents">Claude</a> and <a href="https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.codex/agents">Codex</a>.</p></section>
 </main>
 </div>
 </body>
