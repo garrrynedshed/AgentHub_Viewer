@@ -1,6 +1,5 @@
 """Browser acceptance check. Run with Python, Playwright, Edge and the workspace host."""
 import json
-import os
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
@@ -9,7 +8,7 @@ from shutil import copy2
 from playwright.sync_api import sync_playwright, expect
 
 hub = Path(__file__).resolve().parents[2]
-ledger = Path(os.environ.get("AGENTHUB_PROJECT") or hub.with_name("SimulationDev_App")) / "dashboard/tokens.json"
+ledger = Path("F:/SimulationDev_App/dashboard/tokens.json")
 origin = "http://127.0.0.1:46831"
 with sync_playwright() as driver:
     browser = driver.chromium.launch(channel="msedge")

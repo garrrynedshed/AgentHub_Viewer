@@ -233,3 +233,6 @@ function renderPortfolio(s,projects) {
   const missing=projects.filter(p=>!p.hasLedger).map(p=>workspaceName(p.path));
   add(target,"p","Counts use recorded task ledgers."+(missing.length?" No ledger available for "+missing.join(", ")+".":""),"chart-note");
 }
+
+
+

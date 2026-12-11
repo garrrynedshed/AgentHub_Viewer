@@ -1,0 +1,306 @@
+{
+    "cards":  [
+                  {
+                      "role":  "project-manager",
+                      "source":  ".claude/agents/project-manager.md",
+                      "fingerprint":  "6b18c572ef71c54f",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Finds out what you need, plans the work and checks the results.",
+                                             "lines":  "7, 64, 68, 70"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "You have a new request, feedback or a question about progress.",
+                                             "lines":  "3, 79"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "Written requirements, assignments for the team, and short status reports with a confidence score.",
+                                             "lines":  "31, 34, 68, 97-102"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Project files, commands on this PC, questions to you, and the other five roles.",
+                                             "lines":  "4, 21"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Write product code or make designs.",
+                                             "lines":  "19"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Decide requirements for you.",
+                                             "lines":  "19"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Allow full building below 70% confidence, unless you say yes after hearing the risk.",
+                                             "lines":  "50, 56"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Have anything uploaded without your yes.",
+                                             "lines":  "75"
+                                         }
+                                     ]
+                  },
+                  {
+                      "role":  "programmer",
+                      "source":  ".claude/agents/programmer.md",
+                      "fingerprint":  "d88afd02fd7c7f4c",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Tests whether an idea can work, builds approved features and fixes defects.",
+                                             "lines":  "3"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "You want to know if something is possible, or something needs building or fixing.",
+                                             "lines":  "3"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "The project manager sends the assignment.",
+                                             "lines":  "7"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "A prototype or working software, test results, an estimate and the risks.",
+                                             "lines":  "15-16, 47-48, 50"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Project files, commands on this PC, web search and a browser.",
+                                             "lines":  "4"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Add features nobody asked for.",
+                                             "lines":  "26"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Start full building below 70% confidence without your recorded decision.",
+                                             "lines":  "15"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Send commands to real equipment.",
+                                             "lines":  "43"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Say a test passed without seeing it pass.",
+                                             "lines":  "53"
+                                         }
+                                     ]
+                  },
+                  {
+                      "role":  "designer",
+                      "source":  ".claude/agents/designer.md",
+                      "fingerprint":  "6b5f0e0e85449f36",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Plans how people use the software, designs screens and checks built screens against the design.",
+                                             "lines":  "3, 40"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "You need a new screen, want a design changed, or want a built screen checked against its design.",
+                                             "lines":  "3"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "Ask the project manager, who assigns the designer.",
+                                             "lines":  "7"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "One recommended design as a mockup you can open, notes for the programmer, and up to three questions for you.",
+                                             "lines":  "19, 20, 24, 47"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Project files, web search and a browser.",
+                                             "lines":  "4"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Change product code.",
+                                             "lines":  "11"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Call a design approved before you do.",
+                                             "lines":  "13"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Add controls for real equipment without an approved requirement.",
+                                             "lines":  "36"
+                                         }
+                                     ]
+                  },
+                  {
+                      "role":  "visual-designer",
+                      "source":  ".claude/agents/visual-designer.md",
+                      "fingerprint":  "7d8f4520ec1ff92e",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Draws original logos and the moving artwork for the simulation.",
+                                             "lines":  "3, 7"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "You need a logo, or pictures of equipment and how it moves.",
+                                             "lines":  "3"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "The project manager sends the assignment.",
+                                             "lines":  "7"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "A preview you can open on this PC, artwork that can be edited, the checks it made, and decisions left for you.",
+                                             "lines":  "7"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Project files. It cannot run commands or open a browser.",
+                                             "lines":  "4"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Use other people\u0027s artwork without a clear license.",
+                                             "lines":  "8"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Treat a name or logo as final before you choose.",
+                                             "lines":  "7"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Show a machine\u0027s state by color alone.",
+                                             "lines":  "8"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Pass off sample motion as real results.",
+                                             "lines":  "8"
+                                         }
+                                     ]
+                  },
+                  {
+                      "role":  "student",
+                      "source":  ".claude/agents/student.md",
+                      "fingerprint":  "e6c7dabfdb587c34",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Brings industrial engineering course knowledge and tries the software as a new user.",
+                                             "lines":  "7, 15, 17"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "You need a worked example, a test with a known answer, or a first-time user\u0027s opinion.",
+                                             "lines":  "3, 15-17"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "A short answer with its source, how sure it is, and what it means for the software.",
+                                             "lines":  "71"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Course files and commands on this PC.",
+                                             "lines":  "4, 7"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Approve work for you.",
+                                             "lines":  "9"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Open personal files, or company files you have not cleared.",
+                                             "lines":  "45-48"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Change course files.",
+                                             "lines":  "54"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Share grades or classmates\u0027 names.",
+                                             "lines":  "50"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Copy course material into the product.",
+                                             "lines":  "68"
+                                         }
+                                     ]
+                  },
+                  {
+                      "role":  "github",
+                      "source":  ".claude/agents/github.md",
+                      "fingerprint":  "d7c2355180bc5511",
+                      "statements":  [
+                                         {
+                                             "part":  "What it does",
+                                             "text":  "Prepares finished changes, then uploads them to the project\u0027s public page.",
+                                             "lines":  "3, 9"
+                                         },
+                                         {
+                                             "part":  "When to ask",
+                                             "text":  "A delivery has been checked and is ready to publish.",
+                                             "lines":  "3"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "First, a list of files, notes on each change and any concerns.",
+                                             "lines":  "21"
+                                         },
+                                         {
+                                             "part":  "What it delivers",
+                                             "text":  "After your approval, a link to the upload.",
+                                             "lines":  "30"
+                                         },
+                                         {
+                                             "part":  "What it can use (Claude)",
+                                             "text":  "Project files, commands on this PC, and a temporary copy of the public project.",
+                                             "lines":  "4, 17"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Upload without your own words approving that upload.",
+                                             "lines":  "25"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Add files that are not on the list.",
+                                             "lines":  "18"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Continue if it finds passwords or personal or company data.",
+                                             "lines":  "19"
+                                         },
+                                         {
+                                             "part":  "What it must not do",
+                                             "text":  "Erase past versions.",
+                                             "lines":  "28"
+                                         }
+                                     ]
+                  }
+              ]
+}

@@ -5,7 +5,7 @@ Set files = CreateObject("Scripting.FileSystemObject")
 root = files.GetParentFolderName(WScript.ScriptFullName)
 page = files.BuildPath(root, "index.html")
 helper = files.BuildPath(root, "workspace\host\HubWorkspace.exe")
-If files.FileExists(helper) Then
+If files.FileExists(helper) And LCase(root) = "f:\agenthub_viewplatform" Then
     Set probe = CreateObject("MSXML2.ServerXMLHTTP.6.0")
     probe.setTimeouts 200, 200, 200, 500
     For i = 0 To 30

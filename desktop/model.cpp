@@ -1,4 +1,5 @@
 #include "model.hpp"
+#include "lounge.hpp"
 #include "json.hpp"
 #include <algorithm>
 #include <cctype>
@@ -66,10 +67,21 @@ string plainText(const string& raw) {
 string workspaceName(const string& path) { return path.substr(path.find_last_of("\\/") + 1); }
 
 string Session::label() const {
-    return name + " · " + (starts(id, "agent-") ? "Claude" : "Codex") + " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
+    bool claude = provider == "claude" || (provider.empty() && starts(id, "agent-"));
+    return name + " · " + (claude ? "Claude Code" : "Codex") + " · " + id.substr(id.size() > 6 ? id.size() - 6 : 0);
 }
 bool Session::codex() const {
-    return id.size() == 36 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) || c == '-'; });
+    return provider != "claude" && id.size() == 36 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) || c == '-'; });
+}
+
+string Session::statusText(bool fresh, bool working) const {
+    if (!fresh) return "Activity feed disconnected";
+    if (!request.text.empty()) return request.kind == "approval" ? "Waiting for your approval" : "Waiting for your answer";
+    if (state == "finished" || action == "Turn completed") return "Finished the last turn";
+    if (state == "stopped" || action == "Turn stopped") return "The last turn was stopped";
+    if (working) return "Working on this assignment";
+    if (active) return "No recent activity on this assignment";
+    return "No active turn recorded";
 }
 
 // Splits on anything outside letters, digits, "_" and "-".
@@ -122,6 +134,11 @@ Snapshot readSnapshot(const string& file) {
         const Json& g = (*p)["git"];
         if (g.type == Json::Object)
             project.git = {true, g["branch"].str(), g["status"].str(), g["changes"].type == Json::Number ? int(g["changes"].number) : -1, parseTime(g["checked"].str())};
+        const Json& board = (*p)["board"];
+        std::vector<BoardFile> files;
+        for (auto* f : board["files"].items()) files.push_back({(*f)["name"].str(), (*f)["text"].str(), (*f)["pm"].truthy()});
+        project.board = readBoard(files, strings(board["problems"]), board["present"].truthy());
+        for (auto* r : (*p)["roster"].items()) project.roster.push_back({project.path, (*r)["tool"].str(), (*r)["role"].str(), (*r)["file"].str()});
         s.projects.push_back(project);
     }
     for (auto* e : root["events"].items())
@@ -131,9 +148,12 @@ Snapshot readSnapshot(const string& file) {
         Session x;
         x.id = v["id"].str(); x.role = v["role"].str(); x.name = v["name"].str();
         if (x.role.empty()) x.role = "Agent";
+        // Codex picks nicknames at random, so one that matches a promoted agent's name is not that agent.
+        if (personaFor(s, x.name) && lower(x.name) != lower(x.role)) x.name.clear();
         if (x.name.empty()) x.name = x.role;
         x.workspace = v["workspace"].str().empty() ? s.primary : v["workspace"].str();
         x.parent = v["parent"].str(); x.parentSession = v["parentSession"].str();
+        x.provider = v["provider"].str(); x.state = v["state"].str();
         x.active = v["active"].truthy();
         x.time = parseTime(v["time"].str()); x.handoff = parseTime(v["handoff"].str());
         x.request = {v["request"]["kind"].str(), v["request"]["text"].str()};
@@ -163,6 +183,8 @@ Snapshot readSnapshot(const string& file) {
         x.action = plainText(v["action"].str());
         x.lastResult = plainText(v["lastResult"].str());
         x.references = strings(v["references"]);
+        x.skills = strings(v["skills"]);
+        x.skillFiles = strings(v["skillFiles"]);
         x.completed = int(whole(v["completed"]));
         x.stopped = int(whole(v["stopped"]));
         for (auto* h : v["history"].items()) {
@@ -186,13 +208,36 @@ static int roomFor(const string& role) {
     return has(role, "lead") || has(role, "manager") ? 0 : has(role, "design") ? 1 : has(role, "programm") ? 2 : has(role, "student") ? 3 : 5;
 }
 
+static string spaced(string role) { std::replace(role.begin(), role.end(), '-', ' '); return capital(role); }
+
+static string titleOf(const Snapshot& s, const string& role, const string& workspace) {
+    if (auto* p = personaFor(s, role)) {
+        const string title = spaced(p->specialization);
+        return lower(title) == lower(p->persona) ? p->persona : title;
+    }
+    auto* titled = titledPromotion(s, role, workspace);
+    return titled ? titled->title : spaced(role);
+}
+static string nameOf(const Snapshot& s, const Session& x) {
+    const auto* p = personaFor(s, x.role);
+    if (p) return titleOf(s, x.role, x.workspace) == p->persona ? "" : p->persona;
+    return lower(spaced(x.name)) == lower(spaced(x.role)) ? "" : x.name;
+}
+string titleAndName(const Snapshot& s, const Session& x) {
+    const string name = nameOf(s, x);
+    return titleOf(s, x.role, x.workspace) + (name.empty() ? "" : " " + name);
+}
+
 vector<Agent> groupAgents(const Snapshot& s, const string& workspace, bool fresh, int64_t now) {
     std::map<string, Agent> roles;
     for (auto& x : s.sessions) if (x.workspace == workspace) roles[lower(x.role)].members.push_back(&x);
     vector<Agent> out;
     for (auto& [role, a] : roles) {
         std::stable_sort(a.members.begin(), a.members.end(), [](auto* l, auto* r) { return l->time > r->time; });
-        a.id = role; a.name = capital(role); a.room = roomFor(role); a.time = a.members[0]->time;
+        auto* persona = personaFor(s, role);
+        a.id = role; a.title = titleOf(s, role, workspace); a.person = nameOf(s, *a.members[0]); a.number = employeeNumber(s, role);
+        a.name = persona ? titleAndName(s, *a.members[0]) : titledPromotion(s, role, workspace) ? a.title : capital(role);
+        a.badge = persona ? lower(persona->specialization) : role; a.room = roomFor(a.badge); a.time = a.members[0]->time;
         bool open = false, handoff = false;
         for (auto* m : a.members) {
             open |= m->active;
@@ -250,7 +295,9 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
     vector<string> ordered(paths.begin(), paths.end());
     if (!s.primary.empty()) ordered.insert(ordered.begin(), s.primary);
     if (ordered.empty()) return v;
-    v.workspace = std::find(ordered.begin(), ordered.end(), workspace) != ordered.end() ? workspace : ordered[0];
+    const bool hasSelection = std::find(ordered.begin(), ordered.end(), workspace) != ordered.end();
+    v.workspace = hasSelection ? workspace : ordered[0];
+    bool findActiveFloor = !hasSelection && v.fresh;
 
     for (auto& path : ordered) {
         auto agents = groupAgents(s, path, v.fresh, now);
@@ -259,8 +306,37 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
             if (!a.working.empty() || (v.fresh && !a.requests.empty())) f.active.push_back(a.name);
             if (!a.requests.empty()) v.waiting.push_back({path, a.id, a.name});
         }
+        if (findActiveFloor && !f.active.empty()) {
+            v.workspace = path;
+            findActiveFloor = false;
+        }
         v.floors.push_back(f);
         if (path == v.workspace) v.agents = std::move(agents);
+    }
+    if (v.fresh) {
+        std::map<string, const Session*> sessions;
+        for (const auto& session : s.sessions)
+            if (!session.id.empty()) sessions.emplace(session.id, &session);
+
+        std::map<string, Agent*> agents;
+        for (auto& agent : v.agents) agents.emplace(agent.id, &agent);
+        auto findRole = [&](const Session& session) -> Agent* {
+            if (session.workspace != v.workspace) return nullptr;
+            auto role = agents.find(lower(session.role));
+            return role == agents.end() ? nullptr : role->second;
+        };
+        for (const auto& child : s.sessions) {
+            if (child.parent.empty() || child.parent == child.id || !child.active) continue;
+            if (child.request.text.empty() && now - child.time >= 120000) continue;
+            auto parent = sessions.find(child.parent);
+            if (parent == sessions.end()) continue;
+            if (auto* a = findRole(child)) {
+                auto& supervisors = a->supervisors;
+                if (std::find(supervisors.begin(), supervisors.end(), parent->second) == supervisors.end())
+                    supervisors.push_back(parent->second);
+            }
+            if (auto* a = findRole(*parent->second)) a->reports.push_back(&child);
+        }
     }
     v.records = activity(s, v.workspace);
     for (auto& a : v.agents) {
@@ -268,11 +344,12 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
             if (r.people.size() != 2) continue;
             bool first = lower(r.people[0]->role) == a.id, second = lower(r.people[1]->role) == a.id;
             if (!first && !second) continue;
-            a.partner = r.people[first ? 1 : 0]->name;
+            a.partner = titleAndName(s, *r.people[first ? 1 : 0]);
             a.shared = r.shared;
             if (v.fresh && now - r.time < 30000 && a.requests.empty()) a.status = "Collaborating";
             break;
         }
+        if (a.status == "Collaborating" && office::inSession(a)) a.status = "Working";
         if (a.status == "Collaborating") a.room = 4;
     }
     for (auto& p : s.projects) {
@@ -281,7 +358,7 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
         std::stable_partition(v.tasks.begin(), v.tasks.end(), [](auto& t) { return t.status != "complete"; });
         if (!p.git.known) continue;
         Agent g;
-        g.id = "github-status"; g.name = "GitHub status"; g.status = v.fresh ? "Monitoring" : "Disconnected";
+        g.id = "github-status"; g.name = g.title = "GitHub status"; g.status = v.fresh ? "Monitoring" : "Disconnected";
         g.time = p.git.checked; g.git = &p.git;
         v.agents.push_back(g);
     }

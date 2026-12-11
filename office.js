@@ -160,19 +160,8 @@ let loading = false;
 let previous = "";
 
 const expandedTurns = new Set();
-const simulationAgents = new Map([
-  ["designer", "Designer"],
-  ["programmer", "Programmer"],
-  ["project-manager", "Project Manager"],
-  ["student", "Student"],
-  ["visual-designer", "Visual Designer"],
-]);
-const offlineSnapshot = {
-  primaryWorkspace: "SimulationDev_App",
-  agents: [], events: [], requirements: [], deliveries: [], portfolio: [],
-};
-function officeAgents(sessions, fresh, roster = new Map()) {
-  const roles = new Map([...roster.keys()].map(role => [role, []]));
+function officeAgents(sessions, fresh) {
+  const roles = new Map();
   const now = Date.now();
   for (const session of sessions) {
     const role = session.role.toLowerCase();
@@ -184,11 +173,11 @@ function officeAgents(sessions, fresh, roster = new Map()) {
     const working = members.filter(s=>fresh && s.active && now-Date.parse(s.time)<120000);
     const collaborating = working.some(s=>now-Date.parse(s.handoff)<30000);
     const requests = members.filter(s=>s.request?.text);
-    const status = !members.length ? "No sessions recorded" : !fresh ? "Disconnected" : requests.length ? "Awaiting response" : collaborating ? "Collaborating" : working.length ? "Working" :
+    const status = !fresh ? "Disconnected" : requests.length ? "Awaiting response" : collaborating ? "Collaborating" : working.length ? "Working" :
       members.some(s=>s.active) ? "No recent activity" : "Idle";
     const history = members.flatMap(s=>(s.history || []).map(turn=>({...turn, session:s})))
       .sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
-    return {id:role,role,name:roster.get(role) || role[0].toUpperCase()+role.slice(1),members,requests,working,status,history,time:members[0]?.time};
+    return {id:role,role,name:role[0].toUpperCase()+role.slice(1),members,requests,working,status,history,time:members[0].time};
   }).sort((a,b)=>b.working.length-a.working.length || a.name.localeCompare(b.name));
 }
 const activityRoles = new Set();
@@ -362,7 +351,7 @@ function showAgentDetails(agent, status, requirements) {
     return node;
   }
   append("h2",agent.name);
-  append("small",agent.time ? status + " · " + new Date(agent.time).toLocaleString() : status);
+  append("small",status + " · " + new Date(agent.time).toLocaleString());
   if(agent.check) {
     append("h3",agent.check.branch || "Repository status");
     append("p",agent.check.status);
@@ -409,7 +398,7 @@ let selectedWorkspace;
 let floorVersion="";
 let currentFloorSnapshot;
 function selectFloor(data, fresh) {
-  const primary=data.primaryWorkspace || offlineSnapshot.primaryWorkspace;
+  const primary=data.primaryWorkspace || "F:\\SimulationDev_App";
   const groups=new Map([[primary,[]]]);
   for (const agent of data.agents) {
     const path=agent.workspace || primary;
@@ -458,13 +447,13 @@ function selectFloor(data, fresh) {
   return {...data,...scope,agents,events:data.events.filter(e=>ids.has(e.actor))};
 }
 function refreshView() {
-  const data = readableSnapshot(window.officeSnapshot || offlineSnapshot);
+  const data = window.officeSnapshot && readableSnapshot(window.officeSnapshot);
+  if (!data) return;
 
   const fresh = Date.now() - Date.parse(data.updated) < 15000;
   const snapshot = currentFloorSnapshot = selectFloor(data, fresh);
   el("simulation-state").textContent = paused ? "Paused" : fresh ? "Live · AgentHub" : "Disconnected";
-  const roster = selectedWorkspace === data.primaryWorkspace ? simulationAgents : undefined;
-  const agents = officeAgents(snapshot.agents, fresh, roster);
+  const agents = officeAgents(snapshot.agents, fresh);
   const check=data.portfolio?.find(p=>p.path===selectedWorkspace)?.git;
   if(check) agents.push({id:"github-status",name:"GitHub status",role:"Repository monitor",members:[],working:[],requests:[],history:[],status:fresh?"Monitoring":"Disconnected",time:check.checked,check});
   const records = activityRecords(snapshot);
@@ -473,7 +462,7 @@ function refreshView() {
   renderWorkBoard("management-work",projects,data.agents,data.primaryWorkspace);
   updateManagement(data);
   selected ??= agents[0]?.id;
-  const signature = JSON.stringify([selectedWorkspace,snapshot.agents,snapshot.events,snapshot.requirements,selected, fresh,Math.floor(Date.now()/15000)]);
+  const signature = JSON.stringify([snapshot.agents,snapshot.events,snapshot.requirements,selected, fresh,Math.floor(Date.now()/15000)]);
   if (signature === previous) return;
   previous = signature;
   for (const id of ["agents","markers","feed","details"]) el(id).replaceChildren();
@@ -510,7 +499,7 @@ function refreshView() {
       tooltip.className = "agent-tooltip";
       tooltip.setAttribute("role","tooltip");
       const current = a.working[0];
-      tooltip.textContent = a.name+" · "+status+(current ? "\n"+current.task : a.time ? "\nLast activity · "+new Date(a.time).toLocaleString() : "");
+      tooltip.textContent = a.name+" · "+status+(current ? "\n"+current.task : "\nLast activity · "+new Date(a.time).toLocaleString());
             if(a.check) tooltip.textContent+="\n"+a.check.status;
       for (const s of a.requests) tooltip.textContent+="\nRequest · "+s.request.text;
       if (partner) {
@@ -544,6 +533,16 @@ el("play").onclick=()=>{
   if(paused) el("simulation-state").textContent="Paused";
   else poll();
 };
-refreshView();
 poll();
 setInterval(poll,2000);
+
+
+
+
+
+
+
+
+
+
+

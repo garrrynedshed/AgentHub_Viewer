@@ -7,7 +7,7 @@
 <script src="dashboard.js" defer></script><script src="management.js" defer></script><script src="office.js" defer></script>
 </head>
 <body>
-<header class="top"><a class="brand" href="./index.html"><span class="logo">▦</span> Agent<span>Hub</span></a><span class="divider"></span><span class="workspace">Workspace <span> / </span> <b id="workspace-name">SimulationDev</b></span><span class="live"><i></i> <span id="simulation-state">Connecting…</span></span><a class="button" style="color:inherit;text-decoration:none" href="https://garrrynedshed.github.io/AgentHub_Viewer/guide/">Guide</a></header>
+<header class="top"><a class="brand" href="./index.html"><span class="logo">▦</span> Agent<span>Hub</span></a><span class="divider"></span><span class="workspace">Workspace <span> / </span> <b id="workspace-name">SimulationDev</b></span><span class="live"><i></i> <span id="simulation-state">Connecting…</span></span></header>
 <main><nav class="tabs" aria-label="Workspace views"><button id="office-tab" aria-pressed="true">Live office</button><button id="management-tab" aria-pressed="false">Management</button></nav><div id="office-view">
 <section class="intro"><div><div class="eyebrow">WORKSPACE / 01</div><h1>Office View</h1><p>Follow your agents as they work, meet, and move through the office.</p></div><button class="button" id="play">Ⅱ &nbsp; Pause updates</button></section>
 <section class="panel floors"><div class="panel-head">Workspace floors</div><div id="floor-list" aria-label="Workspace floors"></div></section><div class="layout">
@@ -23,3 +23,14 @@
 <div class="usage-body"><p id="task-scope"></p><strong id="token-total"></strong><p id="token-coverage"></p><p id="update-status" role="status"></p><p id="data-issues"></p></div>
 <div id="workload-table"></div></section><section class="panel"><div class="panel-head"><label for="scope-filter">Project scope</label><select class="button" id="scope-filter"><option value="unmet">Unmet must-haves</option><option value="all">All requirements</option></select></div><p class="scope-summary" id="scope-summary"></p><div id="requirement-table"></div><div id="requirement-detail" class="details" hidden></div></section><section class="panel"><div class="panel-head">Pending requests</div><div id="approval-inbox" class="details"></div></section><section class="panel"><div class="panel-head">Agent directory</div><div id="directory"></div></section><section class="panel activity"><div class="panel-head">Recent activity</div><div id="management-filters" class="activity-filters"></div><ul id="management-feed"></ul></section><section class="panel"><div class="panel-head">Agent task summaries</div><div id="task-table"></div></section><section class="panel"><div class="panel-head">Deliveries</div><div id="delivery-table"></div></section></section></main>
 </body></html>
+
+
+
+
+
+
+
+
+
+
+

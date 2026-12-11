@@ -3,16 +3,13 @@ using System.Net;
 using System.Text.Json;
 
 const string origin = "http://127.0.0.1:46831";
-DirectoryInfo? hubDirectory = new DirectoryInfo(AppContext.BaseDirectory);
-while (hubDirectory is not null && !File.Exists(Path.Combine(hubDirectory.FullName, "index.html")))
-    hubDirectory = hubDirectory.Parent;
-string hub = hubDirectory?.FullName ?? throw new InvalidOperationException("Agent Hub index.html was not found.");
-string project = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENTHUB_PROJECT")
-    ?? Path.Combine(hub, "../SimulationDev_App"));
+const string project = @"F:\SimulationDev_App";
+string hub = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../.."));
 string collector = Path.Combine(project, "tools/token-collector/CollectTokens.cs");
 string ledger = Path.Combine(project, "dashboard/tokens.json");
 string dotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet/dotnet.exe");
-bool Developer() => File.Exists(collector) && File.Exists(Path.Combine(project, "LineSimulator.slnx"));
+bool Developer() => StringComparer.OrdinalIgnoreCase.Equals(hub.TrimEnd(Path.DirectorySeparatorChar), @"F:\AgentHub_ViewPlatform")
+    && File.Exists(collector) && File.Exists(Path.Combine(project, "LineSimulator.slnx"));
 
 var builder = WebApplication.CreateSlimBuilder();
 builder.Logging.ClearProviders();
@@ -84,9 +81,6 @@ var files = new Dictionary<string,string> {
     ["office.js"]="text/javascript", ["office-state.js"]="text/javascript", ["styles.css"]="text/css"
 };
 foreach (var (name, mime) in files)
-    app.MapGet("/" + name, () => {
-        string path = Path.Combine(hub, name);
-        return File.Exists(path) ? Results.File(path, mime + "; charset=utf-8") : Results.NotFound();
-    });
+    app.MapGet("/" + name, () => Results.File(Path.Combine(hub,name), mime + "; charset=utf-8"));
 app.MapGet("/", () => Results.Redirect("/index.html"));
 await app.RunAsync();
