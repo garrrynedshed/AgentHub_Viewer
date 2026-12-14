@@ -194,12 +194,12 @@ th{color:var(--muted);font-weight:600}
 <tr><td><strong>Disconnected</strong></td><td>No update has arrived for 15 seconds.</td></tr>
 <tr><td><strong>Awaiting response</strong></td><td>It asked you a question, or a Codex agent needs your approval.</td></tr>
 <tr><td><strong>Collaborating</strong></td><td>It exchanged work or messages with another agent in the last 30 seconds.</td></tr>
-<tr><td><strong>Working</strong></td><td>It is in the middle of a turn and logged something in the last two minutes.</td></tr>
-<tr><td><strong>No recent activity</strong></td><td>It is in the middle of a turn but has logged nothing for two minutes.</td></tr>
+<tr><td><strong>Working</strong></td><td>It is in the middle of a turn and logged something in the last two minutes, or the last 15 minutes for Claude Code, which logs nothing while it thinks or runs a long command.</td></tr>
+<tr><td><strong>No recent activity</strong></td><td>It is in the middle of a turn but has logged nothing for two minutes, or 15 minutes for Claude Code.</td></tr>
 <tr><td><strong>Idle</strong></td><td>None of the above.</td></tr>
 </tbody>
 </table></div>
-<p>The app can miss an agent that is waiting for you. Claude Code permission prompts and questions asked in ordinary chat are not recorded as requests, so that agent can show <strong>No recent activity</strong> or <strong>Idle</strong> instead. A Claude Code helper that logs nothing for 15 minutes is treated as no longer working.</p>
+<p>The app can miss an agent that is waiting for you. Claude Code permission prompts and questions asked in ordinary chat are not recorded as requests, so that agent can show <strong>Working</strong>, <strong>No recent activity</strong> or <strong>Idle</strong> instead. A Claude Code helper that logs nothing for 15 minutes is treated as no longer working.</p>
 <h3 id="d-rooms">Where an agent goes</h3>
 <p>The first rule that fits wins. While the app is disconnected, nobody moves.</p>
 <ol>
@@ -278,7 +278,7 @@ th{color:var(--muted);font-weight:600}
 <ul>
 <li><strong>"Waiting for the first agent snapshot" does not go away:</strong> the watcher cannot find SimulationDev App. Check step 2 of <a href="#start">Start the app</a>.</li>
 <li><strong>"Disconnected":</strong> updates have stopped. The app tries to restart the watcher every 30 seconds.</li>
-<li><strong>A busy agent shows "No recent activity":</strong> it has not logged anything for two minutes, often because it is waiting for a long command.</li>
+<li><strong>A busy agent shows "No recent activity":</strong> it has not logged anything for two minutes, or 15 minutes for Claude Code, often because it is waiting for a long command.</li>
 <li><strong>A Claude chat is missing:</strong> main chats show as Project lead. The app finds Claude chats in SimulationDev App, its own folder and any folder where you have used Codex.</li>
 <li><strong>"Stand-in rooms":</strong> your saved floor could not be read, so these are default rooms. If another program is using the file, your floor comes back by itself and changes can't be saved until then. If the file is damaged, your first change saves a new floor and keeps the damaged file as a <code>.bak</code> copy.</li>
 <li><strong>"Office waiting":</strong> if the floor is full, delete a room you don't need. If the floor could not be saved, the app keeps trying.</li>

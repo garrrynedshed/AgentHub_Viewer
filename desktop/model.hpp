@@ -26,6 +26,7 @@ struct Session {
     bool codex() const;            // Has a thread id that Codex can open.
     std::string statusText(bool fresh, bool working) const;
 };
+bool workingNow(const Session& x, int64_t now);  // In a turn that is not too quiet to trust.
 struct Event { int64_t time = 0; std::string actor, peer, sharedTask; bool delegation = false; };
 struct Task { std::string id, owner, title, status, role, sharedTask; int64_t tokens = -1; std::string idea, requirement; };
 struct Requirement { std::string id, title; bool proven = false; std::string priority, blocker; int score = 0; std::vector<std::string> remaining; };

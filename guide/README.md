@@ -164,11 +164,11 @@ The app works down this list and shows the first status that fits. An agent with
 | **Disconnected** | No update has arrived for 15 seconds. |
 | **Awaiting response** | It asked you a question, or a Codex agent needs your approval. |
 | **Collaborating** | It exchanged work or messages with another agent in the last 30 seconds. |
-| **Working** | It is in the middle of a turn and logged something in the last two minutes. |
-| **No recent activity** | It is in the middle of a turn but has logged nothing for two minutes. |
+| **Working** | It is in the middle of a turn and logged something in the last two minutes, or the last 15 minutes for Claude Code, which logs nothing while it thinks or runs a long command. |
+| **No recent activity** | It is in the middle of a turn but has logged nothing for two minutes, or 15 minutes for Claude Code. |
 | **Idle** | None of the above. |
 
-The app can miss an agent that is waiting for you. Claude Code permission prompts and questions asked in ordinary chat are not recorded as requests, so that agent can show **No recent activity** or **Idle** instead. A Claude Code helper that logs nothing for 15 minutes is treated as no longer working.
+The app can miss an agent that is waiting for you. Claude Code permission prompts and questions asked in ordinary chat are not recorded as requests, so that agent can show **Working**, **No recent activity** or **Idle** instead. A Claude Code helper that logs nothing for 15 minutes is treated as no longer working.
 
 ### Where an agent goes
 
@@ -245,7 +245,7 @@ In Agent Studio, `Tab` or Up and Down move between controls, `Enter` selects, `C
 
 - **"Waiting for the first agent snapshot" does not go away:** the watcher cannot find SimulationDev App. Check step 2 of [Start the app](#start-the-app).
 - **"Disconnected":** updates have stopped. The app tries to restart the watcher every 30 seconds.
-- **A busy agent shows "No recent activity":** it has not logged anything for two minutes, often because it is waiting for a long command.
+- **A busy agent shows "No recent activity":** it has not logged anything for two minutes, or 15 minutes for Claude Code, often because it is waiting for a long command.
 - **A Claude chat is missing:** main chats show as Project lead. The app finds Claude chats in SimulationDev App, its own folder and any folder where you have used Codex.
 - **"Stand-in rooms":** your saved floor could not be read, so these are default rooms. If another program is using the file, your floor comes back by itself and changes can't be saved until then. If the file is damaged, your first change saves a new floor and keeps the damaged file as a `.bak` copy.
 - **"Office waiting":** if the floor is full, delete a room you don't need. If the floor could not be saved, the app keeps trying.

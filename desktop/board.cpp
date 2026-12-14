@@ -117,7 +117,6 @@ static string roleKey(string role) {   // lower case, with "-" and space treated
     return role;
 }
 static bool contains(const string& s, const char* part) { return s.find(part) != string::npos; }
-static bool workingNow(const Session& x, int64_t now) { return x.active && now - x.time < 120000; }
 
 const char* teamName(Team t) {
     switch (t) {

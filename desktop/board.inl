@@ -135,7 +135,7 @@ static void drawOrg(D2D1_RECT_F area) {
     const auto at = nowMs();
     for (auto& s : snapshot.sessions)
         if (s.role == "Project lead" && (orgApp.empty() || s.workspace == orgApp) && (orgTool.empty() || (s.provider == "codex" ? "codex" : "claude") == orgTool))
-            main += s.active && at - s.time < 120000;
+            main += workingNow(s, at);
     level("Project Manager and " + string(teamName(Team::MainSessions)),
           std::to_string(pm) + " Project Management role file(s), " + std::to_string(pmWorking) + " working \xC2\xB7 " + std::to_string(main) + " main session(s) working");
     if (chart.leads.empty()) y += text("No open Project Lead appointment.", x0, y, cw, Small, Muted, false, true) + 10;

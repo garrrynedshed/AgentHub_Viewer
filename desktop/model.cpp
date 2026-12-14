@@ -101,6 +101,12 @@ bool Session::codex() const {
     return provider != "claude" && id.size() == 36 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) || c == '-'; });
 }
 
+// Claude Code logs nothing while it thinks or runs a long command, so a quiet Claude agent gets longer.
+// shortcut: a Claude chat that is closed mid-turn also counts for up to 15 minutes, until its log records the close.
+bool workingNow(const Session& x, int64_t now) {
+    return x.active && now - x.time < (x.provider == "claude" ? 15 : 2) * 60000;
+}
+
 string Session::replyText(int64_t updated) const {
     if (!updated || !active || !request.text.empty() || !request.kind.empty() || request.since ||
         state == "finished" || state == "stopped" || action == "Turn completed" || action == "Turn stopped") return {};
@@ -321,7 +327,7 @@ vector<Agent> groupAgents(const Snapshot& s, const string& workspace, bool fresh
         bool open = false, handoff = false;
         for (auto* m : a.members) {
             open |= m->active;
-            if (fresh && m->active && now - m->time < 120000) { a.working.push_back(m); handoff |= now - m->handoff < 30000; }
+            if (fresh && workingNow(*m, now)) { a.working.push_back(m); handoff |= now - m->handoff < 30000; }
             if (!m->request.text.empty()) a.requests.push_back(m);
             for (auto& t : m->history) a.history.push_back(&t);
         }
@@ -408,7 +414,7 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
         };
         for (const auto& child : s.sessions) {
             if (child.parent.empty() || child.parent == child.id || !child.active) continue;
-            if (child.request.text.empty() && now - child.time >= 120000) continue;
+            if (child.request.text.empty() && !workingNow(child, now)) continue;
             auto parent = sessions.find(child.parent);
             if (parent == sessions.end()) continue;
             if (auto* a = findRole(child)) {

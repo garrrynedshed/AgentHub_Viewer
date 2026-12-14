@@ -188,7 +188,7 @@ static void testOverview() {
 static void testCurrentReply() {
     const auto sample = readSnapshot(R"({"updated":"2026-01-05T12:13:00Z","primaryWorkspace":"Bakery","agents":[
       {"id":"quiet","role":"tester","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:08:00Z","task":"Mid-reply message","replyTiming":"recorded","replyStart":"2026-01-05T12:01:00.0000000Z","replyWaited":false},
-      {"id":"resumed","role":"tester","parentSession":"boss","provider":"claude","active":true,"state":"working","time":"2026-01-05T12:05:00Z","replyTiming":"unavailable"},
+      {"id":"resumed","role":"tester","parentSession":"boss","provider":"claude","active":true,"state":"working","time":"2026-01-05T11:58:00Z","replyTiming":"unavailable"},
       {"id":"boss","parent":"other","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z","replyTiming":"recorded","replyStart":"2026-01-05T12:01:00Z","replyWaited":false},
       {"id":"top","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z"},
       {"id":"old","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z"},
@@ -889,6 +889,15 @@ int main(int argc, char** argv) {
         };
         s.sessions = {session("programmer", "claude", 1000), session("programmer", "codex", 1000), session("designer", "codex", 130000),
                       session("general-purpose", "claude", 1000), session("general-purpose", "claude", 2000)};
+        // A thinking Claude agent logs nothing for minutes and still counts. Codex keeps two minutes, and a finished agent never counts.
+        auto quiet = [&](const char* provider, int64_t age) { return workingNow(session("x", provider, age), now); };
+        CHECK(quiet("claude", 15 * 60000 - 1) && !quiet("claude", 15 * 60000) && quiet("codex", 119999) && !quiet("codex", 120000));
+        Session done = session("x", "claude", 0); done.active = false;
+        CHECK(!workingNow(done, now));
+        Snapshot thinking; thinking.updated = now; thinking.sessions = {session("Project lead", "claude", 10 * 60000)};
+        const View busy = buildView(thinking, "F:/A", now);
+        CHECK(busy.agents.at(0).status == "Working" && busy.floors.at(0).active.size() == 1);
+        CHECK(buildView(thinking, "F:/A", now + 5 * 60000).agents.at(0).working.empty());
         auto counts = tvCounts(s, now);
         CHECK(counts.size() == 1 && counts[0].claude == 3 && counts[0].codex == 1 && counts[0].fresh == 1 && counts[0].review == 1 && counts[0].board);
         const OrgChart chart = buildOrgChart(s, now);

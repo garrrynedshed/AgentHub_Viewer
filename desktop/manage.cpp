@@ -176,7 +176,7 @@ Management buildManagement(const Snapshot& s, int64_t now, const std::function<s
         vector<string> lines;
         if (o.path == s.primary && tokensFor(o.name) >= 0) lines.push_back("Agent total: " + grouped(tokensFor(o.name)) + " tokens");
         for (auto& a : s.sessions)
-            if (fresh && a.active && now - a.time < 120000 && a.workspace == o.path && lower(a.name) == lower(o.name)) lines.push_back("Working now: " + a.task);
+            if (fresh && workingNow(a, now) && a.workspace == o.path && lower(a.name) == lower(o.name)) lines.push_back("Working now: " + a.task);
         for (auto& t : o.tasks) lines.push_back(statusName(t.status) + " · " + t.title + (t.tokens >= 0 ? " · " + grouped(t.tokens) + " task tokens" : ""));
         Row row{{o.name, workspaceName(o.path), to_string(o.done) + " / " + to_string(o.tasks.size())}, "owner/" + o.path + "/" + o.name, join(lines, "\n")};
         row.part = float(o.done) / most;

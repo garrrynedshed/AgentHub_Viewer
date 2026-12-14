@@ -553,7 +553,7 @@ static void findTests() {
         claude.time = at - 8 * 60000;
         snapshot.sessions = {codex, claude};
         problem.clear(); detailScroll.y = 0; leave();
-        CHECK(currentAgent() && currentAgent()->working.empty() && currentAgent()->status == "No recent activity");
+        CHECK(currentAgent() && currentAgent()->working.size() == 1 && currentAgent()->working[0]->provider == "claude" && currentAgent()->status == "Working");  // Claude counts for 15 quiet minutes, Codex for two.
         const auto width = detailScroll.area.right - detailScroll.area.left - 28;
         auto line = [&](const string& s) { return measure(s, Small, width).height + 3; };
         const float expected = line("On this reply for 12 min.") + line("Start of this reply not recorded.");
