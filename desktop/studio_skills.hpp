@@ -1,5 +1,6 @@
 #pragma once
 #include "json.hpp"
+#include "secrets.hpp"
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -97,7 +98,8 @@ struct ClaudeRole {
 bool validSkillName(std::string_view name);
 std::string readSkillFile(const std::filesystem::path& path);
 std::optional<std::string> preloadSkill(const std::string& source, const std::string& name);
-std::string enableClaudeSkill(const std::filesystem::path& workspace, const std::string& role, const CodexSkill& skill);
+CodexSkill realSkill(CodexSkill skill);
+std::string enableClaudeSkill(const std::filesystem::path& workspace, const std::string& role, const CodexSkill& chosen);
 std::vector<ClaudeRole> loadClaudeRoles(const std::filesystem::path& directory, const std::vector<CodexSkill>& skills);
 
 inline std::string skillValue(std::string value) {
@@ -140,11 +142,14 @@ inline CodexSkill readCodexSkill(const std::filesystem::path& path) {
         }
         descriptionBlock = false;
     }
+    skill.description = hideSecrets(skill.description);
     return closed ? skill : CodexSkill{};
 }
 
-inline std::vector<CodexSkill> loadCodexSkills(const std::vector<std::filesystem::path>& directories) {
+// With followPointers, AgentHub's own pointer skills are replaced by the skills they lead to.
+inline std::vector<CodexSkill> loadCodexSkills(const std::vector<std::filesystem::path>& directories, bool followPointers = false) {
     std::map<std::string, CodexSkill> skills;
+    std::vector<CodexSkill> pointedTo;
     for (const auto& directory : directories) {
         std::error_code error;
         for (std::filesystem::recursive_directory_iterator it(directory, std::filesystem::directory_options::skip_permission_denied, error), end;
@@ -152,12 +157,19 @@ inline std::vector<CodexSkill> loadCodexSkills(const std::vector<std::filesystem
             std::error_code entryError;
             if (it->path().filename() != "SKILL.md" || !it->is_regular_file(entryError)) continue;
             auto skill = readCodexSkill(it->path());
+            if (followPointers) {
+                skill = realSkill(std::move(skill));
+                if (skill.source != it->path()) { pointedTo.push_back(std::move(skill)); continue; }
+            }
             if (!skill.name.empty() && !skill.description.empty()) {
                 const auto name = skill.name;
                 skills.try_emplace(name, std::move(skill));
             }
         }
     }
+    // A skill found in the folders themselves wins over one a pointer leads to.
+    for (auto& skill : pointedTo)
+        if (!skill.name.empty() && !skill.description.empty()) skills.try_emplace(skill.name, skill);
     std::vector<CodexSkill> result;
     for (auto& entry : skills) result.push_back(std::move(entry.second));
     return result;
@@ -172,7 +184,7 @@ inline std::string codexRoleDescription(const std::filesystem::path& path) {
         if (line.starts_with(field)) {
             const auto equal = line.find('=', field.size());
             if (equal != std::string::npos && skillValue(line.substr(field.size(), equal - field.size())).empty())
-                return skillValue(line.substr(equal + 1));
+                return hideSecrets(skillValue(line.substr(equal + 1)));
         }
     }
     return {};

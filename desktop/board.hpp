@@ -5,13 +5,16 @@
 #include <string>
 #include <vector>
 
+// One app is one folder, however it is spelled: letter case, slash direction and slashes at the end don't count. For comparing only.
+std::string appKey(const std::string& path);
+
 struct RosterEntry { std::string workspace, tool, role, file; };   // one agent file; role = file stem, e.g. "programmer-two"
 struct BoardFile { std::string name, text; bool pm = false; };
 struct Poster { std::string persona, role, tool, workspace; };          // tool: "claude" | "codex"
 struct IdeaNote { int64_t time = 0; std::string status, text; };
 struct Idea { std::string id, title, description, app, status, posterStatus, requirement;
               Poster poster; int64_t posted = 0, updated = 0; std::vector<IdeaNote> notes;
-              std::vector<Poster> contributors; int64_t decided = 0; };   // contributors: only on a team idea. decided: when the manager set the status.
+              std::vector<Poster> contributors; int64_t decided = 0; bool postedDay = false; };   // contributors: only on a team idea. decided: when the manager set the status. postedDay: "posted" was a plain day.
 struct Decision { std::string idea, status, requirement, customerWords; int64_t date = 0; };
 struct Promotion { std::string persona, role, workspace, from, to, specialization, idea;
                    std::vector<std::string> tools; bool existingLead = false; int64_t date = 0;
@@ -23,7 +26,8 @@ struct LeadAppointment { std::string initiative, lead, department, source;
 struct Board { bool present = false; std::vector<Idea> ideas; std::vector<Decision> decisions;
                std::vector<Promotion> promotions; std::vector<LeadAppointment> leads;
                std::vector<Employee> employees; std::vector<OfficeRecord> offices;
-               std::vector<std::string> problems; };
+               std::vector<std::string> problems;
+               std::vector<std::string> unreadable; };   // R15: board files that are not valid JSON, e.g. "board/ideas/x.json (not valid JSON)".
 
 std::string posterStatus(const std::string& raw);   // "parked" | "withdrawn" kept, anything else -> "posted"
 Board readBoard(const std::vector<BoardFile>& files, const std::vector<std::string>& watcherProblems, bool present);
@@ -56,6 +60,8 @@ struct Task;
 struct BoardGroup { std::string app; Team team; std::vector<const Session*> people; std::vector<const Task*> openTasks; };
 std::vector<BoardGroup> projectBoard(const Snapshot& s, int64_t now);   // by app name, then team order
 std::vector<const Idea*> ideaBoard(const Snapshot& s);                 // by section, then selected, under review, posted, then the rest; newest first
+struct Project;
+std::string ideaProgress(const Idea& idea, const Project& project);
 std::string ideaByline(const Idea& i);                              // "App · role (persona) · tool · status · requirement · posted day", or "App · team idea · status..."
 enum class IdeaSection { Open, Completed, NotGoingAhead };
 IdeaSection ideaSection(const Idea& i);
@@ -64,6 +70,19 @@ std::string promotionText(const Promotion& p, int64_t now);         // "Promotio
 Rank promotedRank(const Promotion& p);
 std::string contributorsText(const Idea& i);                        // "Contributors: Ada (programmer, Claude Code), Ben (designer, Codex)"
 std::vector<const Idea*> openTeamIdeas(const Snapshot& s);          // every app's, in board order
-// The newest office record for each agent with a promotion in this same board and an agent file in the record's app. Adds a problem for each of the others.
-std::vector<OfficeRecord> promotedOffices(const Snapshot& s, const Board& b, std::vector<std::string>& problems);
+// The newest office record for each agent with a promotion in this same board and an agent file in the record's app,
+// where the record and the promotion both name app, the board's own app. Adds a problem for each of the others. Every office gets app's spelling.
+std::vector<OfficeRecord> promotedOffices(const Snapshot& s, const Board& b, const std::string& app, std::vector<std::string>& problems);
 std::vector<const OrgPerson*> filterOrg(const OrgChart& chart, const std::string& app /*"" = all*/, const std::string& tool /*"" | "claude" | "codex"*/);
+
+struct ReviewMember {
+    std::string name, role, tool;
+    Rank rank;
+    std::vector<std::string> ideas, tasks;
+};
+struct PromotionReview {
+    std::string workspace, id, title, description, team;
+    std::vector<ReviewMember> members;
+    int64_t updated;
+};
+std::vector<PromotionReview> promotionReviews(const Snapshot& s);

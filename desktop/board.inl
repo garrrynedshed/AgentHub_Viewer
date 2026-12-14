@@ -1,7 +1,8 @@
 // R11: the wall TV (task board and idea board) and the Project Management org chart.
 // Included into main.cpp before drawFurniture, so it can use the drawing helpers above it.
 static bool showBoard = false, showOrg = false;
-static int boardTab = 0;  // 0 Project board, 1 Idea board
+static int boardTab = 0;  // 0 Project board, 1 Idea board, 2 Promotions
+#include "reviews.inl"
 
 // Artwork from design/task-board/art/preview.html, section 5. Each is 64 x 42 (TV) or 58 x 44 (chart) in floor pixels.
 static void wallTv(float x, float y) {
@@ -71,74 +72,22 @@ static void rankMark(Rank r, float x, float y) {   // one, two or three pips, as
     for (int i = 0; i <= int(r); ++i) fill(box(x + i * 7, y, 5, 5), ink, 1);
 }
 
+#include "cards.inl"
+
 // The TV's full view, with the Project board and Idea board tabs.
 static void drawBoard(D2D1_RECT_F area) {
     panel(area);
     float x = area.left + 16, w = area.right - area.left - 32;
     text("Task board", x, area.top + 14, 200, Title);
     float tx = x + 150;
-    tx += button("Project board", tx, area.top + 14, [] { boardTab = 0; pageScroll.y = 0; redraw(); }, boardTab == 0) + 6;
-    button("Idea board", tx, area.top + 14, [] { boardTab = 1; pageScroll.y = 0; redraw(); }, boardTab == 1);
+    tx += button("Project board", tx, area.top + 14, [] { cards::resetColumns(); boardTab = 0; pageScroll.y = 0; redraw(); }, boardTab == 0) + 6;
+    tx += button("Idea board", tx, area.top + 14, [] { cards::resetColumns(); boardTab = 1; pageScroll.y = 0; redraw(); }, boardTab == 1) + 6;
+    button("Promotions", tx, area.top + 14, [] { cards::resetColumns(); boardTab = 2; pageScroll.y = 0; redraw(); }, boardTab == 2);
     button("Close", area.right - 16 - buttonWidth("Close"), area.top + 14, [] { showBoard = false; redraw(); });
     const auto scrollArea = D2D1::RectF(area.left + 8, area.top + 54, area.right - 8, area.bottom - 8);
     beginScroll(pageScroll, scrollArea);
     float y = scrollArea.top - pageScroll.y + 4;
-    for (auto& p : snapshot.projects)
-        for (auto& problem : p.board.problems) y += text("Could not show " + workspaceName(p.path) + ": " + problem, x, y, w, Small, Amber, true) + 4;
-    if (boardTab == 0) {
-        const auto groups = projectBoard(snapshot, nowMs());
-        if (groups.empty()) y += text("Nobody is working right now, and no task is open.", x, y, w, Body, Muted) + 8;
-        string app;
-        for (auto& g : groups) {
-            if (g.app != app) { app = g.app; y += 6 + text(workspaceName(app), x, y + 6, w, Title) + 6; }
-            y += text(string(teamName(g.team)) + " \xC2\xB7 " + std::to_string(g.people.size()) + " working", x, y, w, Bold) + 6;
-            for (auto* s : g.people) {
-                const string line = s->name + " \xC2\xB7 " + s->role + " \xC2\xB7 " + toolLabel(s->provider == "codex" ? "codex" : "claude") + " \xC2\xB7 " +
-                                    s->statusText(view.fresh, true) + (s->task.empty() ? "" : " \xC2\xB7 " + plainText(s->task));
-                auto row = box(x, y - 2, w, 24);
-                if (hovered(row)) fill(row, Raised, 4);
-                text(line, x + 8, y + 1, w - 16, Body);
-                hit(row, [app = g.app, id = lowerRole(s->role)] { showBoard = false; pickFloor(app, id); }, "Open " + titleAndName(snapshot, *s) + " on its floor", &scrollArea);
-                y += 26;
-            }
-            if (!g.openTasks.empty()) {
-                y += text("Open tasks: " + std::to_string(g.openTasks.size()), x + 8, y, w - 16, Small, Muted) + 2;
-                for (auto* t : g.openTasks) y += text("\xE2\x80\xA2 " + t->title + " (" + t->status + ")", x + 16, y, w - 24, Small, Muted) + 2;
-            }
-            y += 10;
-        }
-    } else {
-        const auto ideas = ideaBoard(snapshot);
-        const struct { IdeaSection section; const char *title, *none; } sections[] = {
-            {IdeaSection::Open, "Open ideas", "No open ideas."},
-            {IdeaSection::Completed, "Completed ideas", "No completed ideas yet. An idea moves here once you accept the finished work."},
-            {IdeaSection::NotGoingAhead, "Not going ahead", nullptr}};
-        for (auto& [section, title, none] : sections) {
-            const auto count = std::count_if(ideas.begin(), ideas.end(), [&](auto* i) { return ideaSection(*i) == section; });
-            if (!count && !none) continue;
-            if (section != IdeaSection::Open) { fill(box(x, y, w, 1), Line); y += 12; }
-            y += text(string(title) + " \xC2\xB7 " + std::to_string(count), x, y, w, Title) + 8;
-            if (!count) y += text(none, x, y, w, Body, Muted, true) + 14;
-            for (auto* i : ideas) {
-                if (ideaSection(*i) != section) continue;
-                const UINT ink = i->status == "selected" ? Accent : i->status == "under review" ? Amber : i->status == "completed" ? Muted : Text;
-                y += text(i->title.empty() ? i->id : i->title, x, y, w, Bold) + 3;
-                y += text(ideaByline(*i), x + 8, y, w - 16, Small, ink) + 2;
-                if (!i->description.empty()) y += text(i->description, x + 8, y, w - 16, Small, Text, true) + 2;
-                if (!i->contributors.empty()) y += text(contributorsText(*i), x + 8, y, w - 16, Small, Accent, true) + 2;
-                if (!i->notes.empty() && section != IdeaSection::Completed) y += text("Latest note: " + i->notes.back().text, x + 8, y, w - 16, Small, Muted, true) + 2;
-                const auto promotions = ideaPromotions(snapshot, *i);
-                for (auto* p : promotions) {
-                    const Rank rank = promotedRank(*p);
-                    const float tx = x + 15 + 7 * (int(rank) + 1);
-                    rankMark(rank, x + 8, y + 6);
-                    y += text(promotionText(*p, nowMs()), tx, y, x + w - 8 - tx, Small, 0xf2d16b, true) + 2;
-                }
-                if (promotions.empty() && section == IdeaSection::Completed) y += text("No promotion", x + 8, y, w - 16, Small, Muted) + 2;
-                y += 12;
-            }
-        }
-    }
+    y = cards::draw(x, y, w);
     endScroll(pageScroll, y + pageScroll.y - scrollArea.top);
 }
 

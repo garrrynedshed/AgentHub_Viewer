@@ -1,0 +1,9 @@
+{"time":"2026-12-16T13:00:00.0000000Z","state":"on"}
+{"time":"2026-12-16T13:50:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog2","state":"busy"}
+{"time":"2026-12-16T13:50:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"tasks","tasks":["ah-t20","ah-t21"]}
+{"time":"2026-12-16T14:00:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"closed","tasks":["ah-t20"]}
+{"time":"2026-12-16T14:00:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"tasks","tasks":["ah-t21"]}
+{"time":"2026-12-16T14:00:00.0010000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog2","state":"turn"}
+{"time":"2026-12-16T14:10:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"closed","tasks":["ah-t21"]}
+{"time":"2026-12-16T14:10:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"tasks","tasks":[]}
+{"time":"2026-12-16T14:20:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog2","state":"turn"}

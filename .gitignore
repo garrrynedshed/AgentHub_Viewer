@@ -24,3 +24,19 @@ prototypes/living-office/acceptance/run/
 /workspace/host/
 /desktop/build/
 __pycache__/
+
+# Local Viewer state, backups, exports and developer tools
+*.local.txt.*
+*.local.json
+*.local.json.*
+*.bak
+.env
+.env.*
+/AgentHub-*.exe
+/claude-console/
+/.claude/worktrees/
+/.agents/skills/
+/guide/claude-console-agenthub.md
+/Claude Context/
+/prototypes/R15-waiting-on-you/data-check.md
+/prototypes/**/build/

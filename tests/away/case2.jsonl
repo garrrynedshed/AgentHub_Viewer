@@ -1,0 +1,12 @@
+{"time":"2026-12-15T14:00:00.0000000Z","state":"on"}
+{"time":"2026-12-15T14:50:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog4","state":"busy"}
+{"time":"2026-12-15T14:50:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"tasks","tasks":["ah-t11"]}
+{"time":"2026-12-15T14:55:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"dr-stu2","state":"busy"}
+{"time":"2026-12-15T15:03:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog4","state":"turn"}
+{"time":"2026-12-15T15:03:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog4","state":"done"}
+{"time":"2026-12-15T15:05:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"dr-stu2","state":"blocked"}
+{"time":"2026-12-15T15:07:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"closed","tasks":["ah-t11"]}
+{"time":"2026-12-15T15:07:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"","state":"tasks","tasks":[]}
+{"time":"2026-12-15T15:08:00.0000000Z","state":"off"}
+{"time":"2026-12-15T15:11:00.0000000Z","state":"on"}
+{"time":"2026-12-15T15:12:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"dr-stu2","state":"idle"}

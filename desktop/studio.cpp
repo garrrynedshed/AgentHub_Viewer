@@ -103,6 +103,10 @@ bool replaceFile(const std::filesystem::path& path, const Looks& looks, bool dam
     return false;
 }
 
+// A pointer skill AgentHub wrote: its header, then the real file's path between these two.
+constexpr std::string_view pointerStart = "\n---\n\nRead this skill file and follow its instructions for the current task:\n\n`";
+constexpr std::string_view pointerEnd = "`\n\nResolve any relative references from the original skill's directory.\n";
+
 } // namespace
 
 bool validSkillName(std::string_view name) {
@@ -189,8 +193,30 @@ std::vector<ClaudeRole> loadClaudeRoles(const std::filesystem::path& directory, 
     return roles;
 }
 
-std::string enableClaudeSkill(const std::filesystem::path& workspace, const std::string& role, const CodexSkill& skill) {
-    if (workspace.empty() || !validSkillName(role) || !validSkillName(skill.name) || readCodexSkill(skill.source).name != skill.name)
+// Follows AgentHub's pointers to the real skill. Empty if a file is missing or the pointers loop.
+CodexSkill realSkill(CodexSkill skill) {
+    for (int step = 0; step < 8; ++step) {
+        auto text = readSkillFile(skill.source);
+        std::erase(text, '\r');  // A Git checkout may have changed the line endings.
+        const auto body = text.find("\n---\n");
+        if (!skill.name.starts_with("agenthub-") || body == std::string::npos || text.compare(body, pointerStart.size(), pointerStart)) return skill;
+        auto target = text.substr(body + pointerStart.size());
+        if (!target.ends_with(pointerEnd)) return skill;
+        target.resize(target.size() - pointerEnd.size());
+        try {
+            const std::filesystem::path path(std::u8string(target.begin(), target.end()));
+            if (!path.is_absolute() || path.filename() != "SKILL.md") return {};  // This also leaves out network paths, which could hold the window up: they don't count as absolute here.
+            skill = readCodexSkill(path);
+        } catch (const std::filesystem::filesystem_error&) {  // The path is not valid text.
+            return {};
+        }
+    }
+    return {};
+}
+
+std::string enableClaudeSkill(const std::filesystem::path& workspace, const std::string& role, const CodexSkill& chosen) {
+    const auto skill = readCodexSkill(chosen.source).name == chosen.name ? realSkill(chosen) : CodexSkill{};
+    if (workspace.empty() || !validSkillName(role) || !validSkillName(skill.name))
         return "The source skill or Claude Code role is unavailable.";
     const auto alias = "agenthub-" + skill.name;
     const auto agent = workspace / ".claude" / "agents" / (role + ".md");
@@ -206,9 +232,7 @@ std::string enableClaudeSkill(const std::filesystem::path& workspace, const std:
         description += ch == '\n' || ch == '\r' ? ' ' : ch;
     }
     const std::string header = "---\nname: " + alias + "\n";
-    const std::string body = "\n---\n\nRead this skill file and follow its instructions for the current task:\n\n`" +
-        std::string(sourcePath.begin(), sourcePath.end()) +
-        "`\n\nResolve any relative references from the original skill's directory.\n";
+    const std::string body = std::string(pointerStart) + std::string(sourcePath.begin(), sourcePath.end()) + std::string(pointerEnd);
     const std::string wrapper = header + "description: \"" + description + "\"" + body;
     auto write = [](const std::filesystem::path& path, const std::string& contents, bool replace) {
         auto temp = path;

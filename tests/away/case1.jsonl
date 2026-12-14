@@ -1,0 +1,25 @@
+{"time":"2026-12-14T17:20:00.0000000Z","state":"on"}
+{"time":"2026-12-14T18:05:00.0000000Z","agent":"F:\\Maple_Office|project lead","session":"ah-lead1","state":"busy"}
+{"time":"2026-12-14T18:05:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-help1","state":"busy"}
+{"time":"2026-12-14T18:05:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"","state":"tasks","tasks":["ah-t3"]}
+{"time":"2026-12-14T18:05:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"tasks","tasks":["dr-t7","dr-t8"]}
+{"time":"2026-12-14T18:12:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog1","state":"busy"}
+{"time":"2026-12-14T18:12:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"","state":"tasks","tasks":["sim-t9"]}
+{"time":"2026-12-14T18:14:00.0000000Z","agent":"F:\\Garden_Desk|programmer","session":"dr-prog1","state":"busy"}
+{"time":"2026-12-14T18:18:30.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"","state":"closed","tasks":["ah-t3"]}
+{"time":"2026-12-14T18:18:30.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"","state":"tasks","tasks":[]}
+{"time":"2026-12-14T18:19:00.0000000Z","agent":"F:\\Garden_Desk|programmer","session":"dr-prog1","state":"turn"}
+{"time":"2026-12-14T18:19:00.0000000Z","agent":"F:\\Garden_Desk|programmer","session":"dr-prog1","state":"done"}
+{"time":"2026-12-14T18:24:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe2","state":"busy"}
+{"time":"2026-12-14T18:27:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe2","state":"blocked"}
+{"time":"2026-12-14T18:33:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe2","state":"idle"}
+{"time":"2026-12-14T18:41:30.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog1","state":"turn"}
+{"time":"2026-12-14T18:41:30.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog1","state":"done"}
+{"time":"2026-12-14T18:44:00.0000000Z","state":"off"}
+{"time":"2026-12-14T18:54:00.0000000Z","state":"on"}
+{"time":"2026-12-14T18:57:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"closed","tasks":["dr-t7"]}
+{"time":"2026-12-14T18:57:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"tasks","tasks":["dr-t8"]}
+{"time":"2026-12-14T19:01:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-help1","state":"turn"}
+{"time":"2026-12-14T19:01:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-help1","state":"done"}
+{"time":"2026-12-14T19:01:00.0000000Z","agent":"F:\\Maple_Office|project lead","session":"ah-lead1","state":"done"}
+{"time":"2026-12-14T19:02:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"","state":"closed","tasks":["sim-t9"]}

@@ -1,13 +1,16 @@
 // Checks the snapshot rules. With a file argument, also prints what the window would show for it.
 #include "board.hpp"
+#include "find.hpp"
 #include "json.hpp"
 #include "live.hpp"
 #include "manage.hpp"
 #include "model.hpp"
 #include "office_layout.hpp"
 #include "run_stats.hpp"
+#include "secrets.hpp"
 #include "studio.hpp"
 #include "studio_skills.hpp"
+#include "waiting.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -17,8 +20,261 @@ static int failures = 0;
 #define CHECK(x) do { if (!(x)) { ++failures; std::cout << "FAIL line " << __LINE__ << ": " #x "\n"; } } while (0)
 
 #include "floor_tests.inl"
+#include "away_tests.inl"
+
+// R26: what Find matches, in what order, and what it says, on made-up records in three apps.
+static void testFind() {
+    const std::string bakery = "F:\\Bakery", garden = "F:\\Garden", library = "F:\\Library";
+    const int64_t now = parseTime("2026-01-06T12:00:00Z");
+    Snapshot s;
+    s.updated = now;
+    s.primary = bakery;
+    auto agent = [&](const std::string& app, const std::string& role, const std::string& name) {
+        Session x;
+        x.id = app + role; x.role = role; x.name = name; x.workspace = app; x.provider = "claude"; x.time = now;
+        x.task = "Order more cinnamon"; x.lastResult = "The zeppelin landed";
+        s.sessions.push_back(x);
+    };
+    agent(bakery, "designer", "designer"); agent(bakery, "programmer", "Noor");
+    agent(library, "designer", "designer"); agent(library, "archivist", "Élodie");
+    s.projects.resize(3);
+    auto &b = s.projects[0], &g = s.projects[1], &l = s.projects[2];
+    b.path = bakery; g.path = garden; l.path = library;
+    b.tasks = {{"b-1", "Noor", "Finish the crème brûlée counter", "complete"}, {"b-2", "Noor", "Wash the trays", "active", "", "Trays"}, {"b-3", "Ada", "Wash the trays", "complete", "", "Trays"},
+        {"b-10", "Ada", "Rotate the oven lock pwd=swordfish77 before Friday", "active"}, {"R2-labels", "Ada", "R2 labels for the window", "planned"}};
+    g.tasks = {{"g-1", "Iris", "Test the label printer", "blocked"}};
+    for (int i = 1; i <= 12; ++i) l.tasks.push_back({"l-" + std::to_string(i), "Archivist", "Dust shelf " + std::to_string(i), "complete"});
+    b.requirements = {{"R2", "Café menu in two languages", false, "Must"}, {"R20", "Count the trays", true, "Should"}};
+    g.requirements = {{"R2", "Warn about frost", true, "Must"}};
+    l.requirements = {{"R2", "Remind people about late books", false, "Must"}};
+    g.board.ideas = {{"20260106-seeds", "Élan: sort the seeds by month", "Ask the quokka", "", "under review"}};
+
+    const auto items = finder::build(s, buildView(s, bakery, now), now);
+    CHECK(items.size() == 4 + 18 + 4 + 1);
+    auto find = [&](const wchar_t* words, const std::string& here = "F:\\Bakery") {   // "Type App ID" for each result.
+        std::string out;
+        const auto f = finder::search(items, words, here);
+        for (auto* i : f.shown) out += std::string(finder::kindName[int(i->kind)]) + " " + workspaceName(i->app) + " " + i->id + "\n";
+        return out + (f.more ? "+" + std::to_string(f.more) : "");
+    };
+    // Each type by part of its name, in any capitals, with or without its accents, typed as one letter or two.
+    for (auto* w : {L"lodi", L"\u00c9LOD", L"e\u0301lodie", L"ELODIE"}) CHECK(find(w) == "Agent Library archivist\n");
+    for (auto* w : {L"brulee", L"CR\u00c8ME", L"creme br\u00fb"}) CHECK(find(w) == "Task Bakery b-1\n");
+    for (auto* w : {L"cafe", L"CAF\u00c9", L"two lang"}) CHECK(find(w) == "Requirement Bakery R2\n");
+    for (auto* w : {L"elan", L"SEEDS"}) CHECK(find(w) == "Idea Garden 20260106-seeds\n");
+    // An exact ID, then the start of a title, then the rest. The app on screen comes first in each, and a tie is always settled the same way. Garden is last: no agent has worked there.
+    CHECK(find(L"r2") == "Requirement Bakery R2\nRequirement Library R2\nRequirement Garden R2\nTask Bakery R2-labels\nRequirement Bakery R20\n");
+    CHECK(find(L"r2", library).starts_with("Requirement Library R2\nRequirement Bakery R2\nRequirement Garden R2\n"));
+    CHECK(find(L"B-1") == "Task Bakery b-1\nTask Bakery b-10\n");
+    CHECK(find(L"designer") == "Agent Bakery designer\nAgent Library designer\n" && find(L"designer", library) == "Agent Library designer\nAgent Bakery designer\n");
+    CHECK(find(L"noor") == "Agent Bakery programmer\n" && find(L"re").starts_with("Requirement Library R2\n"));
+    // Several words: each in any order, one of them perhaps in the ID.
+    CHECK(find(L" printer  test ") == "Task Garden g-1\n" && find(L"menu r2") == "Requirement Bakery R2\n" && find(L"printer zeppelin").empty());
+    // Only in a chat, a result or a description, or part of a hidden password.
+    for (auto* w : {L"cinnamon", L"zeppelin", L"quokka", L"swordfish77", L"fish7"}) CHECK(find(w).empty());
+    CHECK(find(L"rotate") == "Task Bakery b-10\n" && finder::search(items, L"rotate", "").shown[0]->title == "Rotate the oven lock pwd=[hidden password] before Friday");
+    for (auto* w : {L"", L"  ", L"\u00ad"}) CHECK(find(w).empty());
+    auto status = [&](const wchar_t* words) { const auto f = finder::search(items, words, ""); return f.shown.empty() ? "" : f.shown[0]->status; };
+    CHECK(status(L"cafe") == "Test pending" && status(L"frost") == "Test passed" && status(L"b-2") == "In progress" && status(L"elan") == "Under review" && status(L"noor") == "Idle");
+
+    auto says = [&](const wchar_t* words) { return finder::summary(finder::search(items, words, bakery), "zebra"); };
+    CHECK(says(L"dust") == "First 10 matches. There are 2 more: type more to narrow them down." && find(L"dust").ends_with("l-10\n+2"));
+    CHECK(says(L"zebra") == "No name, title or ID matches “zebra”." && says(L"frost") == "1 match" && says(L"designer") == "2 matches");
+    CHECK(says(L" ") == "Looks at the names, titles and IDs of agents, tasks, requirements and ideas in every app.");
+    l.tasks.pop_back();
+    const auto eleven = finder::build(s, buildView(s, bakery, now), now);
+    CHECK(finder::summary(finder::search(eleven, L"dust", ""), "").starts_with("First 10 matches. There is 1 more:"));
+
+    // Files that could not be read. Find doesn't look in the project log.
+    CHECK(finder::unreadLines(s).empty());
+    g.unreadable = {"project/log.md (locked)", "dashboard/tasks.json (The file is (still) locked)", "project/requirements.md (invalid text encoding)"};
+    g.board.unreadable = {"board/ideas/plan (1).json (not valid JSON)"};
+    CHECK(finder::unreadLines(s) == "Could not read Garden: dashboard/tasks.json. Its tasks are not searched.\nCould not read Garden: project/requirements.md. Its requirements are not searched.\n"
+        "Could not read Garden: board/ideas/plan (1).json. That idea is not searched.");
+    l.unreadable = {"app folder (not found)", "board/pm-record.json (locked)"};
+    CHECK(finder::unreadLines(s).ends_with("Could not read Library: app folder. Its records are not searched.\n1 more could not be read. Management, Overview names them all."));
+
+    // Two tasks that read alike, in one row with another title, each keep their own line.
+    const auto m = buildManagement(s, now, [](int64_t) { return std::string(); });
+    auto at = [&](const std::string& id) { return finder::locate(s, m, {finder::Kind::Task, id, "", bakery, "", {}}); };
+    CHECK(at("b-2") == "group/F:\\Bakery/Trays" && at("b-3") == at("b-2") && at("gone").empty() && at("l-1").empty());
+    for (auto& r : m.groups.rows) if (r.key == at("b-2"))
+        CHECK(r.tasks.size() == 2 && r.extra.substr(r.tasks[0].at, r.tasks[0].size) == "Noor · Wash the trays · In progress" && r.extra.substr(r.tasks[1].at, r.tasks[1].size) == "Ada · Wash the trays · Complete");
+    CHECK(finder::locate(s, m, {finder::Kind::Requirement, "R2", "", garden, "", {}}) == "req/F:\\Garden/R2" && finder::locate(s, m, {finder::Kind::Idea, "20260106-seeds", "", garden, "", {}}) == "idea|F:\\Garden|20260106-seeds");
+}
+
+static void testOverview() {
+    Snapshot s;
+    s.primary = "F:\\Coffee_Shop_App";
+    s.projects = {{s.primary}, {"F:\\Garden"}};
+    auto& coffee = s.projects[0];
+    s.projects[1].tasks = {{"other", "Jo", "Plant", "complete"}};
+    s.projects[1].requirements = {{"R9", "Soil", true, "Must", "none", 0}};
+    s.projects[1].deliveries = {{"", "Plants", "Awaiting customer review"}};
+    auto cards = [&] { return buildManagement(s, 0, [](int64_t) { return std::string(); }).metrics; };
+    auto c = cards();
+    CHECK(c.size() == 5);
+    for (auto& card : c) CHECK(card.value == "—" && card.part < 0 && !card.detail.empty());
+    CHECK(c[0].detail == "The requirements list is missing, empty or could not be read.");
+    CHECK(c[3].detail == "The assignment list is missing, empty or could not be read.");
+    CHECK(c[4].detail.starts_with("No delivery records found."));
+
+    s.dashboard.issues = {"requirements.md: Cannot find path 'file' because it does not exist.", "tasks.json: Cannot find path 'file'."};
+    c = cards();
+    CHECK(c[0].detail == "The requirements list is missing." && c[3].detail == "The assignment list is missing.");
+    s.dashboard.issues = {"requirements.md: Empty requirements table."};
+    coffee.hasLedger = true;
+    c = cards();
+    for (int i : {0, 1, 2}) CHECK(c[i].value == "—" && c[i].detail == "The requirements list is empty.");
+    CHECK(c[3].value == "—" && c[3].detail == "No assignments are listed yet.");
+    s.dashboard.issues = {"requirements.md: Malformed row at line 4."};
+    coffee.hasLedger = false;
+    coffee.unreadable = {"dashboard/tasks.json (locked)", "project/log.md (locked)"};
+    for (auto& card : cards()) CHECK(card.value == "—" && card.detail.find("could not be read") != std::string::npos);
+
+    s.dashboard.issues.clear();
+    coffee.unreadable.clear();
+    coffee.hasLedger = true;
+    s.requirements = {{"R1", "", true, "Accepted", "none", 0}, {"R2", "", true, "Must (proposed)", "none", 0}};
+    c = cards();
+    for (int i : {0, 1, 2}) CHECK(c[i].value == "—" && c[i].detail == "No requirement is marked Must.");
+    for (int i = 3; i <= 7; ++i) s.requirements.push_back({"R" + std::to_string(i), "", i == 4, "must", i == 3 ? "none" : "-", 55});
+    s.confidence = 55;
+    c = cards();
+    CHECK(c[0].value == "55 / 100" && c[0].part == .55f && c[0].detail.find("R3, R4, R5 and 2 more") != std::string::npos);
+    CHECK(c[1].value == "—" && c[1].detail.find("points needed") != std::string::npos);
+    CHECK(c[2].value == "20%" && c[2].detail == "1 of 5 recorded as passed. Your acceptance is separate.");
+    s.dashboard.gate = 50;
+    s.deliveries = {{"", "Menu", "Accepted"}};
+    c = cards();
+    CHECK(c[1].value == "20%" && c[1].detail.starts_with("1 of 5 has 50 points or more and no blocker."));
+    CHECK(c[4].value == "0" && c[4].detail.starts_with("0 of 1 delivery awaiting your review."));
+    s.deliveries.push_back({"", "Cups", "Awaiting customer acceptance"});
+    s.deliveries.push_back({"", "Tea", "Accepted"});
+    CHECK(cards()[4].detail.starts_with("1 of 3 deliveries awaiting your review."));
+    s.deliveries[0].status = "Awaiting customer review";
+    CHECK(cards()[4].detail.starts_with("2 of 3 deliveries awaiting your review."));
+
+    // Give the primary-app cards and the all-app Assignments heading the same totals.
+    s.projects[1].tasks.clear();
+    auto checkRatio = [&](int done, int total, const std::string& expected) {
+        s.requirements.clear();
+        coffee.tasks.clear();
+        for (int i = 0; i < total; ++i) {
+            s.requirements.push_back({"R" + std::to_string(i), "", i < done, "Must", "none", i < done ? 100 : 0});
+            coffee.tasks.push_back({"", "", "Order", i < done ? "complete" : "Complete"});
+        }
+        s.confidence = done == total ? 100 : 0;
+        const auto pages = buildManagement(s, 0, [](int64_t) { return std::string(); });
+        CHECK(pages.completion == expected + " of assignments complete · " + std::to_string(done) + " complete, " + std::to_string(total - done) + " open");
+        CHECK(pages.completed == float(done) / total);
+        CHECK(pages.metrics[0].value == (done == total ? "100 / 100" : "0 / 100"));
+        for (int i : {1, 2, 3}) {
+            CHECK(pages.metrics[i].value == expected && pages.metrics[i].part == float(done) / total);
+            CHECK(pages.metrics[i].detail.starts_with(std::to_string(done) + " of " + std::to_string(total) + " "));
+        }
+    };
+    checkRatio(0, 2, "0%");
+    checkRatio(1, 1001, "<0.1%");
+    checkRatio(1, 1000, "0.1%");
+    checkRatio(1, 300, "0.3%");
+    checkRatio(5, 8, "63%");
+    checkRatio(199, 200, "99.5%");
+    checkRatio(999, 1000, "99.9%");
+    checkRatio(1000, 1001, ">99.9%");
+    checkRatio(2, 2, "100%");
+}
+
+static void testCurrentReply() {
+    const auto sample = readSnapshot(R"({"updated":"2026-01-05T12:13:00Z","primaryWorkspace":"Bakery","agents":[
+      {"id":"quiet","role":"tester","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:08:00Z","task":"Mid-reply message","replyTiming":"recorded","replyStart":"2026-01-05T12:01:00.0000000Z","replyWaited":false},
+      {"id":"resumed","role":"tester","parentSession":"boss","provider":"claude","active":true,"state":"working","time":"2026-01-05T12:05:00Z","replyTiming":"unavailable"},
+      {"id":"boss","parent":"other","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z","replyTiming":"recorded","replyStart":"2026-01-05T12:01:00Z","replyWaited":false},
+      {"id":"top","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z"},
+      {"id":"old","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z"},
+      {"id":"unknown","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z","replyTiming":"recorded","replyStart":"2026-01-05T12:01:00Z"},
+      {"id":"guess","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z","replyTiming":"unavailable","replyStart":"2026-01-05T12:01:00Z","replyWaited":false},
+      {"id":"waited","parent":"boss","provider":"codex","active":true,"state":"working","time":"2026-01-05T12:13:00Z","replyTiming":"recorded","replyStart":"2026-01-05T11:43:00Z","replyWaited":true}
+    ]})");
+    const auto now = sample.updated;
+    const std::string unknown = "Start of this reply not recorded.";
+    const auto view = buildView(sample, "Bakery", now);
+    const auto quiet = std::find_if(view.agents.begin(), view.agents.end(), [](const Agent& a) { return a.id == "tester"; });
+    CHECK(quiet != view.agents.end() && quiet->working.empty() && quiet->members.size() == 2 && quiet->status == "No recent activity");
+    CHECK(sample.sessions.at(0).replyText(now) == "On this reply for 12 min.");
+    CHECK(sample.sessions.at(1).replyText(now) == unknown);
+    for (int n : {2,3}) CHECK(sample.sessions.at(n).replyText(now) == "No time shown for leads because it would include waiting for helpers.");
+    for (int n : {4,5,6}) CHECK(sample.sessions.at(n).replyText(now) == unknown);
+    CHECK(sample.sessions.at(7).replyText(now) == "On this reply for 30 min, including waiting for your answer.");
+
+    auto x = sample.sessions.at(0);
+    x.time = now;
+    for (int minutes : {8, 12, 20, 50}) {
+        x.replyStart = now - minutes * 60000 - 59999;
+        CHECK(x.replyText(now) == "On this reply for " + std::to_string(minutes) + " min.");
+    }
+    x.replyStart = now - 72 * 60000;
+    CHECK(x.replyText(now) == "On this reply for 1 h 12 min.");
+    CHECK(x.replyText(0).empty());
+    x.time = now - 15 * 60000;
+    CHECK(x.replyText(now) == unknown);
+    x.time = now;
+    x.replyStart = now - 59999;
+    CHECK(x.replyText(now) == "On this reply for less than 1 min.");
+    x.replyStart = now + 1;
+    CHECK(x.replyText(now) == unknown);
+    x.replyStart = now;
+    x.provider = "claude";
+    CHECK(x.replyText(now) == unknown);
+    x.provider = "codex";
+    for (auto kind : {"approval", "question"}) {
+        x.request = {kind, "Fictional request", now};
+        CHECK(x.replyText(now).empty());
+    }
+    x.request = {};
+    for (auto state : {"finished","stopped"}) { x.state = state; CHECK(x.replyText(now).empty()); }
+    x.state = "working"; x.active = false;
+    CHECK(x.replyText(now).empty());
+    for (auto bad : {"2026-02-30T12:01:00Z", "2026-01-05T25:00:00Z", "2026-01-05T12:00:00", "2026-01-05T12:00:00Zbad"})
+        CHECK(parseTime(bad, true) == 0);
+    std::cout << "R28 checked 12 min after 5 quiet, Claude resume at 13 after 5, 50/8, 20 min, waits and exclusions\n";
+}
 
 int main(int argc, char** argv) {
+    testCurrentReply();
+    const auto taskLabels = readSnapshot(R"json({"agents":[
+      {"id":"activity","task":"Unknown","active":true,"progress":"Checking that office assignments survive a restart. Then I will test sharing.","action":"Running a command"},
+      {"id":"missing","active":true,"action":"Unknown"},
+      {"id":"waiting","active":true,"request":{"text":"Which room?"}},
+      {"id":"named","task":"Check hallway routes","active":true,"action":"Inspecting files"}
+    ]})json");
+    CHECK(taskLabels.sessions.size() == 4);
+    if (taskLabels.sessions.size() == 4) {
+        CHECK(taskLabels.sessions[0].task == "Checking that office assignments survive a restart.");
+        CHECK(taskLabels.sessions[1].task == "Working, task title not recorded");
+        CHECK(taskLabels.sessions[2].task == "Waiting for your response");
+        CHECK(taskLabels.sessions[3].task == "Check hallway routes");
+    }
+    testAway();
+    {
+        auto rows = buildWaitList(readSnapshot(R"json({"waitingVersion":1,"updated":"2026-12-12T17:00:00Z","portfolio":[
+          {"path":"F:\\Alpha","deliveries":[{"date":"2026-12-11","title":"Report","status":"Awaiting customer review","line":9,
+            "parts":[{"kind":"test","id":"R1","text":"**Exact test**","file":"project/requirements.md","line":22,"state":"copied"},
+                     {"kind":"unchecked","file":"project/log.md","state":"not recorded","note":"Missing"}]}]},
+          {"path":"F:\\Beta","deliveries":[{"date":"2026-12-10","title":"Report","status":"Awaiting customer review"},
+            {"date":"2026-12-09","title":"Another report","status":"Awaiting customer review","parts":{"kind":"proof","state":"could not read","file":"project/requirements.md"}}]}]})json")).rows;
+        CHECK(rows.size()==3);
+        if (rows.size()==3) {
+            CHECK(rows[0].delivery.parts.size()==1 && rows[0].delivery.parts[0].state=="could not read");
+            CHECK(rows[1].workspace=="F:\\Beta" && rows[1].delivery.parts.empty());
+            const auto& d=rows[2].delivery;
+            CHECK(rows[2].app=="Alpha" && d.line==9 && d.parts.size()==2);
+            if (d.parts.size()==2) {
+                CHECK(d.parts[0].id=="R1" && d.parts[0].line==22 && d.parts[0].text=="**Exact test**");
+                CHECK(d.parts[1].state=="not recorded" && d.parts[1].note=="Missing");
+            }
+        }
+    }
     office::Layout layout;
     CHECK(layout.valid() && layout.width() == 862 && layout.height() == 706);
     CHECK(layout.room(4).x == 310 && layout.room(4).y == 258);
@@ -325,6 +581,12 @@ int main(int argc, char** argv) {
         CHECK(codexSkills.front().description == "Inspect Arena models and compare expressions.");
     }
     CHECK(studio::codexRoleDescription(directory / "programmer.toml") == "Build a discrete event model.");
+    std::ofstream(directory / "secret.toml") << "description = \"Use sk-ant-usr01-MADEUP here\"\n";
+    std::ofstream(directory / "secret.md") << "---\nname: secret\ndescription: Log in with password=madeup\n---\n";
+    CHECK(studio::codexRoleDescription(directory / "secret.toml") == "Use [hidden key] here");
+    CHECK(studio::readCodexSkill(directory / "secret.md").description == "Log in with password=[hidden password]");
+    fs::remove(directory / "secret.toml");
+    fs::remove(directory / "secret.md");
     CHECK(studio::skillValue(" 'the format''s skill' ") == "the format's skill");
     auto flow = studio::preloadSkill("---\r\nname: programmer\r\nskills: [existing]\r\n---\r\nBody\r\n", "agenthub-arena");
     CHECK(flow && *flow == "---\r\nname: programmer\r\nskills: [existing, agenthub-arena]\r\n---\r\nBody\r\n");
@@ -379,7 +641,83 @@ int main(int argc, char** argv) {
         fs::remove(directory / scope / "arena");
         fs::remove(directory / scope);
     }
-    fs::remove(directory);
+    {
+        // AgentHub's own pointer skills are followed to the real skill, and never pointed to again.
+        const auto own = directory / "own", more = directory / "more", home = directory / "home", project = directory / "project";
+        auto file = [](const fs::path& folder, const std::string& name) { return folder / name / "SKILL.md"; };
+        auto put = [](const fs::path& path, const std::string& text) {
+            fs::create_directories(path.parent_path());
+            std::ofstream(path, std::ios::binary) << text;
+        };
+        auto real = [&](const fs::path& folder, const std::string& name, const std::string& text) {
+            put(file(folder, name), "---\nname: " + name + "\ndescription: " + text + "\n---\nBody\n");
+        };
+        auto pointerText = [](const std::string& name, const std::string& target) {
+            return "---\nname: " + name + "\ndescription: \"Pointer\"\n---\n\nRead this skill file and follow its instructions for the current task:\n\n`" +
+                target + "`\n\nResolve any relative references from the original skill's directory.\n";
+        };
+        auto pointer = [&](const std::string& name, const fs::path& target) { put(file(own, name), pointerText(name, target.generic_string())); };
+        auto names = [](const std::vector<studio::CodexSkill>& skills) {
+            std::string list;
+            for (const auto& skill : skills) list += skill.name + "=" + skill.description + ";";
+            return list;
+        };
+
+        real(home, "arena", "Home arena");
+        real(home, "both", "Home both");
+        real(more, "both", "Workspace both");
+        real(home, "agenthub-session-summarizer", "Real summarizer");
+        real(own, "agenthub-idea-board", "Real ideas");
+        real(own, "agenthub-activity-board", "Real activity");
+        pointer("agenthub-arena", file(home, "arena"));
+        pointer("agenthub-agenthub-arena", file(own, "agenthub-arena"));
+        pointer("agenthub-both", file(home, "both"));
+        pointer("agenthub-agenthub-session-summarizer", file(home, "agenthub-session-summarizer"));
+        pointer("agenthub-gone", file(home, "gone"));
+        pointer("agenthub-loop-a", file(own, "agenthub-loop-b"));
+        pointer("agenthub-loop-b", file(own, "agenthub-loop-a"));
+        put(file(own, "agenthub-unreadable"), pointerText("agenthub-unreadable", "C:/\xff/SKILL.md"));
+        // Not followed: a network path, a path from the current folder, and a file that is no skill.
+        real(directory, "role", "Not a skill file");
+        fs::copy_file(file(directory, "role"), directory / "role.md");
+        const auto shared = "//localhost/" + std::string(1, directory.string()[0]) + "$" + file(home, "arena").generic_string().substr(2);
+        put(file(own, "agenthub-network"), pointerText("agenthub-network", shared));
+        put(file(own, "agenthub-relative"), pointerText("agenthub-relative", fs::relative(file(directory, "role")).generic_string()));
+        pointer("agenthub-role", directory / "role.md");
+        put(file(own, "agenthub-cut"), "---\nname: agenthub-cut\ndescription: Not AgentHub's text\n---\n\nRead this skill file and follow its instructions for the current task:\n\n`\n");
+        std::string windowsLines = pointerText("agenthub-crlf", file(home, "arena").generic_string());
+        for (size_t at = 0; (at = windowsLines.find('\n', at)) != std::string::npos; at += 2) windowsLines.insert(at, "\r");
+        put(file(own, "agenthub-crlf"), windowsLines);
+        put(file(own, "named-by-hand"), pointerText("named-by-hand", file(home, "arena").generic_string()));
+
+        const auto listed = studio::loadCodexSkills({own, more, home}, true);
+        CHECK(names(listed) == "agenthub-activity-board=Real activity;agenthub-cut=Not AgentHub's text;agenthub-idea-board=Real ideas;"
+            "agenthub-session-summarizer=Real summarizer;arena=Home arena;both=Workspace both;named-by-hand=Pointer;");
+        // With only the pointers to find, the real skills are still listed, once.
+        CHECK(names(studio::loadCodexSkills({own}, true)) == "agenthub-activity-board=Real activity;agenthub-cut=Not AgentHub's text;agenthub-idea-board=Real ideas;"
+            "agenthub-session-summarizer=Real summarizer;arena=Home arena;both=Home both;named-by-hand=Pointer;");
+
+        const auto role = project / ".claude" / "agents" / "programmer.md";
+        const auto claude = project / ".claude" / "skills";
+        const std::string roleText = "---\nname: programmer\ndescription: Builds it.\n---\nBody\n";
+        auto enable = [&](const fs::path& source) { return studio::enableClaudeSkill(project, "programmer", studio::readCodexSkill(source)); };
+        put(role, roleText);
+        for (const std::string name : {"agenthub-gone", "agenthub-loop-a", "agenthub-unreadable", "agenthub-network", "agenthub-relative", "agenthub-role"})
+            CHECK(enable(file(own, name)) == "The source skill or Claude Code role is unavailable.");
+        CHECK(studio::readSkillFile(role) == roleText && !fs::exists(claude));
+        for (const std::string name : {"agenthub-arena", "agenthub-agenthub-arena", "agenthub-crlf"}) {
+            CHECK(enable(file(own, name)) == "Enabled arena for new Claude Code programmer subagents.");
+            CHECK(studio::readSkillFile(file(claude, "agenthub-arena")).find("`" + file(home, "arena").generic_string() + "`") != std::string::npos);
+        }
+        CHECK(enable(file(own, "agenthub-agenthub-session-summarizer")) == "Enabled agenthub-session-summarizer for new Claude Code programmer subagents.");
+        CHECK(enable(file(own, "agenthub-idea-board")) == "Enabled agenthub-idea-board for new Claude Code programmer subagents.");
+        // The Claude list keeps the pointers, under the names the role preloads.
+        const auto claudeList = studio::loadCodexSkills({claude});
+        CHECK(names(claudeList) == "agenthub-agenthub-idea-board=Real ideas;agenthub-agenthub-session-summarizer=Real summarizer;agenthub-arena=Home arena;");
+        const auto loaded = studio::loadClaudeRoles(role.parent_path(), claudeList);
+        CHECK(loaded.size() == 1 && loaded[0].preloaded.size() == 3);
+        fs::remove_all(directory);
+    }
     CHECK(buildView(Snapshot{}, "", now).agents.empty());
 
     auto steps = readSteps(R"({"type":"assistant","timestamp":"2026-12-07T03:00:00Z","message":{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls","description":"List"}}]}})");
@@ -393,8 +731,45 @@ int main(int argc, char** argv) {
     CHECK(readSteps(R"({"type":"response_item","payload":{"type":"reasoning"}})").empty());
     CHECK(readSteps("{broken").empty());
 
+    // R20: the same cases as the watcher's test.
+    {
+        std::ifstream file("../tests/secret-cases.json", std::ios::binary);
+        const Json cases = Json::parse(std::string(std::istreambuf_iterator<char>(file), {}));
+        CHECK(cases.array.size() > 60);
+        for (auto& c : cases.array) {
+            const std::string want = (c["want"].type == Json::Null ? c["text"] : c["want"]).str(), shown = hideSecrets(c["text"].str());
+            if (shown != want || hideSecrets(shown) != want) { ++failures; std::cout << "FAIL hiding " << c["name"].str() << ": " << shown << "\n"; }
+        }
+        std::string slow;  // Takes the rules too long, so it isn't shown.
+        while (slow.size() < 1000000) slow += "sk-a-";
+        CHECK(hideSecrets(slow + " password: madeup") == "[hidden: AgentHub could not check this text for keys]");
+
+        // Live work hides in every kind of step, before the text is cut.
+        const std::string key = "sk-ant-usr01-MADEUPmadeupMADEUPmadeup", cut(590, 'x');
+        for (const std::string line : {
+            R"({"type":"assistant","message":{"content":[{"type":"text","text":"Use KEY now"}]}})", R"({"type":"user","message":{"content":"Use KEY now"}})",
+            R"({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"Use KEY now"}}]}})",
+            R"({"type":"user","message":{"content":[{"type":"tool_result","content":"Use \u001b[31mKEY\u001b[0m now"}]}})",
+            R"({"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"Use KEY now"}]}]}})",
+            R"({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Use KEY now"}]}})",
+            R"({"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Use KEY now"}]}})",
+            R"({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"Use KEY now"}})",
+            R"({"type":"response_item","payload":{"type":"function_call","name":"exec","arguments":"{\"cmd\":\"Use KEY now\"}"}})",
+            R"({"type":"response_item","payload":{"type":"function_call_output","output":"Use KEY now"}})"}) {
+            std::string one = line;
+            const auto found = readSteps(one.replace(one.find("KEY"), 3, key));
+            CHECK(found.size() == 1 && found[0].detail == "Use [hidden key] now");
+        }
+        const auto long1 = readSteps(R"({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":")" + cut + " " + key + R"("}}]}})");
+        CHECK(long1.size() == 1 && long1[0].detail == cut + " [hidden k…");
+        const auto other = readSteps(R"({"type":"response_item","payload":{"type":"function_call","name":"login","arguments":"{\"user\":\"a\",\"password\":\"made up\"}"}})");
+        CHECK(other.size() == 1 && other[0].detail == R"({"user":"a","password":"[hidden password]"})");
+    }
+
     const Management g = buildManagement(s, now, [](int64_t) { return std::string("T"); });
-    CHECK(g.metrics[0].value == "45%" && g.metrics[1].value == "50%" && g.metrics[2].value == "50%" && g.metrics[3].value == "50%" && g.metrics[4].value == "1");
+    testOverview();
+    CHECK(g.primary == "Main" && g.metrics[0].value == "45 / 100" && g.metrics[1].value == "50%" && g.metrics[2].value == "50%" && g.metrics[3].value == "50%" && g.metrics[4].value == "1");
+    CHECK(g.metrics[0].detail == "Points for the lowest-scoring must-have, R2. This score does not predict success.");
     CHECK(g.tokenTotal == "1,235,567");
     CHECK(g.usage.rows.size() == 3 && g.usage.rows[0].cells[3] == "1,234,567" && g.usage.rows[1].cells[3] == "Unknown" && g.usage.rows[2].cells[0] == "Unattributed");
     CHECK(g.unmet.rows.size() == 1 && g.unmet.rows[0].cells[0] == "R2" && g.requirements.rows.size() == 3);
@@ -529,8 +904,8 @@ int main(int argc, char** argv) {
     {
         Snapshot s;
         s.projects.resize(2);
-        s.projects[0].path = "F:/SimulationDev_App"; s.projects[0].board.present = true;
-        s.projects[1].path = "F:/DrivingRange_Data";
+        s.projects[0].path = "F:/Sample_Lab"; s.projects[0].board.present = true;
+        s.projects[1].path = "F:/Garden_Desk";
         s.projects[0].board.ideas.resize(1);
         s.projects[0].board.ideas[0].status = "posted";
         const int64_t now = 1000000;
@@ -542,8 +917,8 @@ int main(int argc, char** argv) {
         CHECK(tip.rfind("Task board \xC2\xB7 click for the full board\n", 0) == 0);
         CHECK(tip.find("1 new idea \xC2\xB7") != std::string::npos);
         CHECK(tip.find("(1 Claude Code \xC2\xB7 1 Codex)") != std::string::npos);
-        CHECK(tip.find("DrivingRange_Data: 0 working now (0 Claude Code \xC2\xB7 0 Codex) \xC2\xB7 no board yet") != std::string::npos);
-        CHECK(tip.find("DrivingRange_Data") < tip.find("SimulationDev_App"));
+        CHECK(tip.find("Garden_Desk: 0 working now (0 Claude Code \xC2\xB7 0 Codex) \xC2\xB7 no board yet") != std::string::npos);
+        CHECK(tip.find("Garden_Desk") < tip.find("Sample_Lab"));
         s.projects[0].board.ideas.resize(2);
         s.projects[0].board.ideas[1].id = "pick"; s.projects[0].board.ideas[1].title = "Replay"; s.projects[0].board.ideas[1].status = "selected";
         s.projects[0].board.ideas[1].requirement = "R12";
@@ -553,7 +928,7 @@ int main(int argc, char** argv) {
         tip = tvTipText(tvCounts(s, now), s);
         CHECK(tip.find("2 new ideas") != std::string::npos);
         CHECK(tip.find("Latest selection: Replay (R12, 2026-12-09)") != std::string::npos);
-        CHECK(tip.find("Could not show SimulationDev_App: cut.json is not valid JSON") != std::string::npos);
+        CHECK(tip.find("Could not show Sample_Lab: cut.json is not valid JSON") != std::string::npos);
         // orgTip
         OrgChart chart;
         LeadAppointment v5; v5.initiative = "v5"; v5.lead = "programmer";
@@ -584,6 +959,22 @@ int main(int argc, char** argv) {
             CHECK(groups[1].app == "F:/A" && groups[1].team == Team::Engineering);
             CHECK(groups[2].app == "F:/B" && groups[2].team == Team::DesignStudio && groups[3].team == Team::Engineering);
         }
+        Idea proposal{.id="preview", .status="selected", .requirement="R11"};
+        Project project;
+        project.tasks = {
+            {.title="R11 legacy task", .status="complete"},
+            {.title="R110 unrelated task", .status="complete"},
+            {.status="in progress", .idea="preview"},
+            {.title="R11 same requirement, different idea", .status="complete", .idea="other"}
+        };
+        CHECK(ideaProgress(proposal, project).starts_with("Work in progress") &&
+              ideaProgress(proposal, project).find("1/2") != std::string::npos);
+        project.tasks[2].status = "complete";
+        project.deliveries.push_back({.status="Ready for customer review",
+                                     .parts={{.kind="requirement", .id="R11"}}});
+        CHECK(ideaProgress(proposal, project).starts_with("Delivery awaiting your review"));
+        proposal.status = "completed";
+        CHECK(ideaProgress(proposal, project).empty());
         // ideaBoardOrder
         s.projects[0].board.ideas.resize(4);
         s.projects[0].board.ideas[0].title = "posted new"; s.projects[0].board.ideas[0].status = "posted"; s.projects[0].board.ideas[0].updated = 9;
@@ -594,11 +985,11 @@ int main(int argc, char** argv) {
         CHECK(ideas.size() == 4 && ideas[0]->title == "picked" && ideas[1]->title == "posted new" && ideas[2]->title == "posted old" && ideas[3]->title == "parked");
         // ideaByline: app, role and persona, tool, status, requirement and the day it was posted
         Idea idea;
-        idea.app = "F:/SimulationDev_App"; idea.status = "selected"; idea.requirement = "R12"; idea.posted = 1796800000000;   // 2026-12-09 07:06 UTC
-        idea.poster = {"Meitner", "student", "codex", "F:/SimulationDev_App"};
-        CHECK(ideaByline(idea) == "SimulationDev_App \xC2\xB7 student (Meitner) \xC2\xB7 Codex \xC2\xB7 selected \xC2\xB7 R12 \xC2\xB7 posted 2026-12-09");
+        idea.app = "F:/Sample_Lab"; idea.status = "selected"; idea.requirement = "R12"; idea.posted = 1796800000000;   // 2026-12-09 07:06 UTC
+        idea.poster = {"Meitner", "student", "codex", "F:/Sample_Lab"};
+        CHECK(ideaByline(idea) == "Sample_Lab \xC2\xB7 student (Meitner) \xC2\xB7 Codex \xC2\xB7 selected \xC2\xB7 R12 \xC2\xB7 posted 2026-12-09");
         idea.poster.persona.clear(); idea.requirement.clear(); idea.posted = 0; idea.app.clear();
-        CHECK(ideaByline(idea) == "SimulationDev_App \xC2\xB7 student \xC2\xB7 Codex \xC2\xB7 selected");
+        CHECK(ideaByline(idea) == "Sample_Lab \xC2\xB7 student \xC2\xB7 Codex \xC2\xB7 selected");
     }
     // R13 idea board: sections, completed ideas and promotion notes
     {
@@ -662,7 +1053,7 @@ int main(int argc, char** argv) {
     }
     // R13 offices for promoted agents
     {
-        Board b = readBoard({BoardFile{"pm-record.json", R"({"promotions":[{"persona":"Erlang","role":"student"},{"persona":"","role":"designer","workspace":"F:/A","title":"Lead Designer"},{"persona":"Head Keeper","role":"keeper"}],
+        Board b = readBoard({BoardFile{"pm-record.json", R"({"promotions":[{"persona":"Erlang","role":"student","workspace":"F:/A"},{"persona":"","role":"designer","workspace":"F:/A","title":"Lead Designer"},{"persona":"Head Keeper","role":"keeper","workspace":"F:/A"}],
             "employees":[{"number":9,"roles":["head-keeper","keeper"]}],
             "offices":[{"agent":"ERLANG","workspace":"F:/A","beside":"Engineering","date":"2026-12-12"},{"agent":"erlang","workspace":"F:/A","beside":"Operations","date":"2026-12-11"},{"agent":"erlang","workspace":"F:/B","beside":"Operations","date":"2026-12-11"},
                        {"agent":"designer","workspace":"F:/A","beside":"Engineering","date":"2026-12-11"},{"agent":"designer","workspace":"F:/B","beside":"Engineering","date":"2026-12-11"},
@@ -677,24 +1068,91 @@ int main(int argc, char** argv) {
         }
         std::vector<std::string> problems;
         std::string found;
-        for (auto& o : promotedOffices(apps, b, problems)) found += o.agent + "," + o.name + "," + o.workspace + "," + o.beside + "," + boardDay(o.date) + "\n";
-        CHECK(found == "erlang,Erlang,F:/A,Engineering,2026-12-12\nerlang,Erlang,F:/B,Operations,2026-12-11\ndesigner,Lead Designer,F:/A,Engineering,2026-12-11\nkeeper,Head Keeper,F:/A,Engineering,2026-12-11\n");
-        // A role's promotion counts only in the app it names. Erlang's promotion from student does not promote the student role.
-        CHECK((problems == std::vector<std::string>{"office for Designer, who has no promotion", "office for Student, who has no promotion", "office for Ada, who has no promotion"}));
+        for (auto& o : promotedOffices(apps, b, "F:/A", problems)) found += o.agent + "," + o.name + "," + o.workspace + "," + o.beside + "," + boardDay(o.date) + "\n";
+        CHECK(found == "erlang,Erlang,F:/A,Engineering,2026-12-12\ndesigner,Lead Designer,F:/A,Engineering,2026-12-11\nkeeper,Head Keeper,F:/A,Engineering,2026-12-11\n");
+        // Only the board's own app (F:/A) gets offices. Erlang's promotion from student does not promote the student role.
+        CHECK((problems == std::vector<std::string>{"office for Erlang, because it is for F:/B, another app", "office for Designer, because it is for F:/B, another app",
+                                                    "office for Student, who has no promotion in this app's board", "office for Ada, who has no promotion in this app's board"}));
         // A malformed record is a problem to see, and the rest of the file still counts.
-        b = readBoard({BoardFile{"pm-record.json", R"({"offices":["x",{"agent":"ada","workspace":"F:/A","beside":"Engineering","date":"soon"},{"agent":7},{"agent":"ben","workspace":"F:/A","beside":"Engineering","date":"2026-12-11"}],"promotions":[{"persona":"Ben"}]})", true}}, {}, true);
+        b = readBoard({BoardFile{"pm-record.json", R"({"offices":["x",{"agent":"ada","workspace":"F:/A","beside":"Engineering","date":"soon"},{"agent":7},{"agent":"ben","workspace":"F:/A","beside":"Engineering","date":"2026-12-11"}],"promotions":[{"persona":"Ben","workspace":"F:/A"}]})", true}}, {}, true);
         CHECK(b.offices.size() == 1 && b.problems.size() == 3 && b.problems[1] == "office record 2, which needs an agent, a workspace, a room to go beside and a date");
-        CHECK(promotedOffices(apps, b, problems).size() == 1);
-        // An app or an agent written differently from the agent file's own would be given an empty office.
-        b = readBoard({BoardFile{"pm-record.json", R"({"promotions":[{"persona":"Erlang"},{"persona":"Head Keeper"}],"employees":[{"number":9,"roles":["head-keeper","keeper"]}],
-            "offices":[{"agent":"erlang","workspace":"F:\\A","beside":"Engineering","date":"2026-12-11"},{"agent":"head-keeper","workspace":"F:/A","beside":"Engineering","date":"2026-12-11"}]})", true}}, {}, true);
+        CHECK(promotedOffices(apps, b, "F:/A", problems).size() == 1);
+        // Another spelling of this app's folder is this app. An agent written differently from its file would be given an empty office.
+        b = readBoard({BoardFile{"pm-record.json", R"({"promotions":[{"persona":"Erlang","workspace":"F:/A"},{"persona":"Head Keeper","workspace":"f:/a/"}],"employees":[{"number":9,"roles":["head-keeper","keeper"]}],
+            "offices":[{"agent":"erlang","workspace":"f:\\a\\","beside":"Engineering","date":"2026-12-11"},{"agent":"head-keeper","workspace":"F:/A","beside":"Engineering","date":"2026-12-11"}]})", true}}, {}, true);
         problems.clear();
-        CHECK(promotedOffices(apps, b, problems).empty());
-        CHECK((problems == std::vector<std::string>{"office for Erlang, because F:\\A has no agent file called erlang", "office for Head Keeper, because F:/A has no agent file called head-keeper"}));
+        const auto respelled = promotedOffices(apps, b, "F:/A", problems);
+        CHECK(respelled.size() == 1 && respelled[0].agent == "erlang" && respelled[0].workspace == "F:/A");
+        CHECK((problems == std::vector<std::string>{"office for Head Keeper, because F:/A has no agent file called head-keeper"}));
         b = readBoard({BoardFile{"pm-record.json", R"({"offices":"none"})", true}}, {}, true);
         CHECK(b.problems.size() == 1 && b.offices.empty());
         b = readBoard({BoardFile{"pm-record.json", R"({"offices":null})", true}}, {}, true);
         CHECK(b.problems.empty());
+    }
+    // One app is one folder, however it is spelled.
+    {
+        CHECK(appKey("F:\\My_App") == appKey("f:/my_app/") && appKey("F:\\My_App\\\\") == appKey("F:\\My_App") && appKey("F:\\My-App") != appKey("F:\\My_App") && appKey("").empty());
+        CHECK(appKey("C:\\\xC3\x89t\xC3\xA9") == appKey("c:/\xC3\xA9T\xC3\x89") && appKey("C:\\\xC3\x89t\xC3\xA9") != appKey("C:\\Ete"));
+        const std::string pm = R"({\"promotions\":[{\"persona\":\"Ada\",\"role\":\"student\",\"workspace\":\"f:/one/\",\"to\":\"Specialist\"}],\"offices\":[{\"agent\":\"ada\",\"workspace\":\"F:\\\\ONE\",\"beside\":\"Engineering\",\"date\":\"2026-12-11\"}]})";
+        const std::string files = R"("tasks":[{"id":"t1","owner":"Ada","title":"Fit","status":"awaiting customer"}],"openQuestions":["R1?"],"hasLedger":true,"roster":[{"tool":"claude","role":"ada","file":"a"}],"board":{"present":true,"files":[{"name":"pm-record.json","pm":true,"text":")" + pm + R"("},{"name":"i.json","text":"{\"id\":\"i\",\"app\":\"f:/one\",\"status\":\"posted\"}"}]})";
+        auto session = [](const std::string& id, const std::string& role, const std::string& path, const std::string& more = "") {
+            return R"({"id":")" + id + R"(","role":")" + role + R"(","name":")" + role + R"(","provider":"claude","active":true,"state":"working","time":"2026-12-11T19:30:00Z","workspace":")" + path + "\"" + more + "}";
+        };
+        // As an older watcher writes it: the folder twice, and one Claude session read once for each.
+        const Snapshot s = readSnapshot(R"({"waitingVersion":1,"updated":"2026-12-11T19:30:00Z","primaryWorkspace":"F:\\One","portfolio":[{"path":"F:\\One",)" + files + R"(},{"path":"f:/one",)" + files + R"(},{"path":"F:\\Two"}],"agents":[)" +
+            session("a", "ada", R"(F:\\One)", R"(,"request":{"kind":"question","text":"Red?"})") + "," + session("a", "ada", "f:/one", R"(,"request":{"kind":"question","text":"Red?"})") + "," + session("b", "designer", R"(f:\\one\\)") + "," + session("c", "ada", "F:/Two") + "]}");
+        const int64_t now = s.updated;
+        CHECK(s.projects.size() == 2 && s.sessions.size() == 3 && s.sessions[1].workspace == "F:\\One" && s.sessions[2].workspace == "F:\\Two");
+        const View v = buildView(s, "f:/ONE/", now);
+        CHECK(v.workspace == "F:\\One" && v.floors.size() == 2 && v.floors[0].path == "F:\\One" && v.floors[0].name == "One" && v.floors[0].active.size() == 2 && v.agents.size() == 2);
+        std::vector<std::string> problems;
+        const auto offices = promotedOffices(s, s.projects[0].board, s.projects[0].path, problems);
+        CHECK(offices.size() == 1 && offices[0].workspace == "F:\\One" && problems.empty());
+        // The banner, boards, org chart and statistics count the app and its sessions once.
+        CHECK(waitBanner(buildWaitList(s), "", now) == "4 recorded items need your answer: 2 questions, 1 assignment, 1 idea");
+        const auto tv = tvCounts(s, now);
+        CHECK(tv.size() == 2 && tv[0].claude == 2 && tv[0].fresh == 1 && tv[1].claude == 1 && ideaBoard(s).size() == 1 && ideaByline(*ideaBoard(s)[0]).starts_with("One "));
+        int adas = 0;
+        for (auto& p : buildOrgChart(s, now).people) if (p.name == "Ada") { ++adas; CHECK(p.workspace == "F:\\One" && p.working == 1 && p.history.size() == 1); }
+        CHECK(adas == 1);
+        // The activity log keeps old lines as they were written: two spellings of one agent are one row with both stretches of work.
+        const auto log = readLog(R"({"time":"2026-12-11T15:00:00Z","agent":"","session":"","state":"on"}
+{"time":"2026-12-11T15:00:00Z","agent":"f:\\one|designer","session":"b","state":"busy"}
+{"time":"2026-12-11T15:30:00Z","agent":"f:\\one|designer","session":"b","state":"idle"}
+{"time":"2026-12-11T16:00:00Z","agent":"F:\\One|designer","session":"b","state":"busy"}
+{"time":"2026-12-11T16:30:00Z","agent":"F:\\One|designer","session":"b","state":"idle"})");
+        auto same = log;
+        for (auto& line : same) if (!line.agent.empty()) line.agent = "F:\\One|designer";
+        const auto mixed = statsPage(s, log, StatsWindow::Today, now, false), plain = statsPage(s, same, StatsWindow::Today, now, false);
+        CHECK(mixed.rows.size() == 3 && mixed.rows.size() == plain.rows.size());
+        for (size_t i = 0; i < mixed.rows.size(); ++i) for (size_t c = 0; c < std::size(mixed.rows[i].cells); ++c) CHECK(mixed.rows[i].cells[c].share == plain.rows[i].cells[c].share);
+    }
+    // R13 revision 4 acceptance step: an office and its promotion belong to the app whose board records them.
+    {
+        Snapshot s;
+        s.projects.resize(2);
+        auto& hub = s.projects[0]; auto& sim = s.projects[1];
+        hub.path = "F:\\Maple_Office"; sim.path = "F:\\Sample_Lab";
+        for (auto file : {"ada", "hopper", "turing"}) hub.roster.push_back({hub.path, "claude", file, ""});
+        for (auto file : {"hopper", "turing"}) sim.roster.push_back({sim.path, "claude", file, ""});
+        sim.board = readBoard({BoardFile{"pm-record.json", R"({"promotions":[{"persona":"Hopper","role":"student","workspace":"F:\\Sample_Lab","from":"Student","to":"Specialist","date":"2026-12-11"}]})", true}}, {}, true);
+        hub.board = readBoard({BoardFile{"pm-record.json", R"({"promotions":[
+              {"persona":"Ada","role":"student","workspace":"F:\\Maple_Office","from":"Student","to":"Specialist","date":"2026-12-01"},
+              {"persona":"Turing","role":"student","workspace":"F:\\Sample_Lab","from":"Student","to":"Specialist","date":"2026-12-11"}],
+            "offices":[{"agent":"ada","workspace":"F:\\Maple_Office","beside":"Engineering","date":"2026-12-11"},
+                       {"agent":"turing","workspace":"F:\\Sample_Lab","beside":"Engineering","date":"2026-12-11"},
+                       {"agent":"hopper","workspace":"F:\\Maple_Office","beside":"Engineering","date":"2026-12-11"},
+                       {"agent":"turing","workspace":"F:\\Maple_Office","beside":"Engineering","date":"2026-12-11"}]})", true}}, {}, true);
+        CHECK(hub.board.problems.empty());
+        const auto offices = promotedOffices(s, hub.board, hub.path, hub.board.problems);
+        // Ada's AgentHub office is still drawn; nothing else is.
+        CHECK(offices.size() == 1 && offices[0].agent == "ada" && offices[0].name == "Ada" && offices[0].workspace == hub.path);
+        // The office for a SimulationDev agent, the one for Hopper (promoted only in SimulationDev's board),
+        // and one whose promotion in this board names SimulationDev are all listed as board problems.
+        CHECK((hub.board.problems == std::vector<std::string>{"office for Turing, because it is for F:\\Sample_Lab, another app",
+                                                              "office for Hopper, who has no promotion in this app's board",
+                                                              "office for Turing, whose promotion is not for this app"}));
+        CHECK(tvTipText(tvCounts(s, 0), s).find("Could not show Maple_Office: office for Hopper, who has no promotion in this app's board") != std::string::npos);
     }
     // A promoted role's title: shown as its name, while its team, badge and other roles stay as they were
     {
@@ -949,12 +1407,12 @@ int main(int argc, char** argv) {
 
         // statsAcceptance: the hand-worked example, with the arithmetic in its README.md.
         auto file = [](const char* name) {
-            std::ifstream in(std::string("../prototypes/R12-run-stats/acceptance/") + name, std::ios::binary);
+            std::ifstream in(std::string("../tests/stats/") + name, std::ios::binary);
             CHECK(in.good());
             return std::string{std::istreambuf_iterator<char>(in), {}};
         };
         s = readSnapshot(file("example-state.js"));
-        const Log example = readLog(file("activity-log.local.txt"));
+        const Log example = readLog(file("example-events.jsonl"));
         auto shows = [&](const StatsPage& q, const char* name, const std::string& expected) {
             const StatsRow x = find(q, name, "Coffee_Shop");
             std::string got = x.handled;
@@ -973,6 +1431,166 @@ int main(int argc, char** argv) {
         CHECK(shows(p, "Designer", "1 task | 62.5% 50 min | 0% 0 min | 31.3% 25 min | 6.3% 5 min"));
         CHECK(find(p, "Programmer", "Coffee_Shop").when == "Dec 8, 9:00 AM – 11:00 AM · 2 h" && find(p, "Designer", "Coffee_Shop").when == "Dec 8, 1:00 PM – 2:20 PM · 1 h 20 min");
     }
+    // R15 Waiting on you. Every expected value is worked by hand; the snapshot time is 2:30 PM in Montreal (UTC-5 in December).
+    {
+        CHECK(montrealClock(parseTime("2026-12-11T19:30:00Z")) == "2:30 PM" && montrealClock(parseTime("2026-07-01T16:00:00Z")) == "12:00 PM");
+        CHECK(montrealClock(parseTime("2026-03-08T06:59:00Z")) == "1:59 AM" && montrealClock(parseTime("2026-03-08T07:00:00Z")) == "3:00 AM");   // Daylight time starts.
+        CHECK(montrealClock(parseTime("2026-11-01T05:59:00Z")) == "1:59 AM" && montrealClock(parseTime("2026-11-01T06:00:00Z")) == "1:00 AM");   // And ends.
+        CHECK(montrealClock(parseTime("2026-12-12T04:59:00Z")) == "11:59 PM" && montrealClock(parseTime("2026-12-12T05:00:00Z")) == "12:00 AM");
+
+        // Statuses: only a record that names the customer as the one awaited counts.
+        CHECK(awaitsCustomer("Awaiting customer review") && awaitsCustomer("Tested, awaiting customer acceptance") && awaitsCustomer("awaiting customer review"));
+        CHECK(awaitsCustomer("Ready for customer review") && awaitsCustomer("READY FOR CUSTOMER REVIEW"));
+        CHECK(!awaitsCustomer("Not ready for customer review") && !awaitsCustomer("No longer ready for customer review"));
+        CHECK(!awaitsCustomer("Ready for customer review; accepted") && !awaitsCustomer("Ready for internal review"));
+        CHECK(awaitsCustomer("Waiting on the customer") && awaitsCustomer("Built; awaiting the customer's decision"));
+        CHECK(!awaitsCustomer("No longer awaiting customer review") && !awaitsCustomer("no longer awaiting the customer") && !awaitsCustomer("Not awaiting customer review"));
+        CHECK(!awaitsCustomer("Yes, accepted 2026-12-11 (customer: \"Accept all 22\")") && !awaitsCustomer("Accepted 2026-12-11 (customer, in the AgentHub Viewer session)"));
+        // The customer's broader rule (2026-12-11): waits on, awaits or is pending the customer; "accepted" stops it only when not negated.
+        CHECK(awaitsCustomer("awaits customer review") && awaitsCustomer("Pending customer acceptance") && awaitsCustomer("pending the customer") && awaitsCustomer("Waits on the customer"));
+        CHECK(awaitsCustomer("Not yet accepted; awaiting customer review") && awaitsCustomer("not accepted, waiting for customer") && !awaitsCustomer("accepted; awaiting customer review"));
+        CHECK(!awaitsCustomer("No longer pending customer acceptance") && !awaitsCustomer("pending") && !awaitsCustomer("pending review"));
+        CHECK(!awaitsCustomer("review") && !awaitsCustomer("Customer") && !awaitsCustomer("complete") && !awaitsCustomer("awaiting programmer") && !awaitsCustomer(""));
+
+        auto snap = [](const std::string& gammaUnreadable, const std::string& gammaBoard, bool cleared) {
+            const std::string alphaDeliveries = cleared ? R"j([{"date":"2026-12-03","title":"Widget report","status":"Yes, accepted 2026-12-10"}])j"
+                : R"j([{"date":"2026-12-03","title":"Widget report","status":"Awaiting customer review"},
+                     {"date":"2026-11-20","title":"Old report","status":"No longer awaiting customer review"},
+                     {"date":"2026-11-21","title":"Plan","status":"Yes, accepted 2026-12-11 (customer: \"Accept all 22\")"}])j";
+            return R"j({"waitingVersion":1,"updated":"2026-12-11T19:30:00Z","primaryWorkspace":"F:\\Alpha","agents":[)j" + std::string(cleared ? "" : R"j(
+                {"id":"11111111-1111-1111-1111-111111111111","provider":"codex","name":"Ada","role":"designer","workspace":"F:\\Alpha","time":"2026-12-11T19:00:00Z",
+                 "request":{"kind":"question","text":"Which colour?","since":"2026-12-11T18:58:00Z"}},
+                {"id":"agent-b","provider":"claude","name":"Bob","role":"programmer","workspace":"F:\\Beta","parentSession":"s-1","time":"2026-12-11T19:00:00Z",
+                 "request":{"kind":"question","text":"Ship it?","since":"2026-11-30T13:15:00Z"}},
+                {"id":"33333333-3333-3333-3333-333333333333","provider":"codex","name":"Eve","role":"tester","workspace":"F:\\Beta","time":"2026-12-11T19:00:00Z",
+                 "request":{"kind":"approval","text":"Run the build","since":"2026-11-29T12:00:00Z"}},)j") + R"j(
+                {"id":"agent-c","provider":"claude","name":"Cy","role":"student","workspace":"F:\\Alpha","time":"2026-12-11T19:00:00Z"}],
+              "portfolio":[
+                {"path":"F:\\Alpha","deliveries":)j" + alphaDeliveries + R"j(,"openQuestions":[],"unreadable":[],
+                 "tasks":[)j" + (cleared ? "" : R"j({"id":"t1","owner":"Cy","title":"Check fits","status":"awaiting customer review"},)j") + R"j(
+                          {"id":"t2","owner":"Cy","title":"Done work","status":"complete"},{"id":"t3","owner":"Di","title":"Peer check","status":"review"}]},
+                {"path":"F:\\Beta","deliveries":[)j" + (cleared ? "" : R"j({"date":"2026-12-02","title":"Layout study","status":"Ready for customer review"})j") + R"j(],
+                 "board":{"present":true,"files":[)j" + (cleared ? "" : R"j(
+                   {"name":"20261204-new-chart.json","text":"{\"id\":\"20261204-new-chart\",\"title\":\"New chart\",\"status\":\"posted\",\"posted\":\"2026-12-04T14:00:00Z\",\"poster\":{\"persona\":\"Ann\",\"role\":\"designer\",\"tool\":\"codex\"}}"},)j") + R"j(
+                   {"name":"20261203-picked.json","text":"{\"id\":\"20261203-picked\",\"title\":\"Picked idea\",\"status\":\"posted\",\"posted\":\"2026-12-03T14:00:00Z\"}"},
+                   {"name":"20261202-parked.json","text":"{\"id\":\"20261202-parked\",\"title\":\"Parked idea\",\"status\":\"parked\",\"posted\":\"2026-12-02T14:00:00Z\"}"},
+                   {"name":"pm-record.json","pm":true,"text":"{\"decisions\":[{\"idea\":\"20261203-picked\",\"status\":\"selected\",\"date\":\"2026-12-05\"}]}"}]}},
+                {"path":"F:\\Gamma","unreadable":)j" + gammaUnreadable + R"j(,"board":{"present":true,"files":)j" + gammaBoard + R"j(}}]})j";
+        };
+        auto shown = [](const WaitList& l) {
+            std::string out;
+            int n = 0;
+            for (auto& r : l.rows) out += std::to_string(++n) + ". " + r.kind + " | " + r.app + " | " + r.what + " | " + r.detail + " | " + r.since + " | " + r.age + " | " + r.where + "\n";
+            for (auto& u : l.unreadable) out += u + "\n";
+            return out;
+        };
+        const auto check = [&](const WaitList& l, const std::string& expected) {
+            const std::string got = shown(l);
+            if (got != expected) std::cout << "--- expected\n" << expected << "--- got\n" << got;
+            return got == expected;
+        };
+
+        // Acceptance case: two questions, two deliveries, one assignment, one idea, one with no start time, one app unreadable.
+        const Snapshot accept = readSnapshot(snap(R"j(["dashboard/tasks.json (Invalid JSON primitive: x.)"])j", R"j([{"name":"broken.json","text":"{not json"}])j", false));
+        const WaitList l = buildWaitList(accept);
+        const int64_t at = accept.updated;
+        CHECK(l.rows.size() == 6 && l.count[0] == 2 && l.count[1] == 2 && l.count[2] == 1 && l.count[3] == 1);
+        CHECK(waitBanner(l, "", at) == "6 recorded items need your answer: 2 questions, 2 deliveries, 1 assignment, 1 idea · Could not read Gamma");
+        CHECK(waitBanner(l, "Disconnected", at) == "Disconnected. As of 2:30 PM, 6 recorded items need your answer: 2 questions, 2 deliveries, 1 assignment, 1 idea · Could not read Gamma");
+        CHECK(check(l,
+            "1. Question | Beta | Bob asks: Ship it? | Input requested · Claude Code | Nov 30, 8:15 AM | 11 days | In the Claude session s-1\n"
+            "2. Question | Alpha | Ada asks: Which colour? | Input requested · Codex | Today, 1:58 PM | 32 min | Respond in Codex\n"
+            "3. Delivery | Beta | Layout study | Delivery record: Ready for customer review | Dec 2 | 9 days | Tell the Beta Project Manager: accepted, or what to change\n"
+            "4. Delivery | Alpha | Widget report | Delivery record: Awaiting customer review | Dec 3 | 8 days | Tell the Alpha Project Manager: accepted, or what to change\n"
+            "5. Assignment | Alpha | Check fits | Owner: Cy · status: awaiting customer review | Not recorded | Listed after dated items | Tell the Alpha Project Manager\n"
+            "6. Idea | Beta | New chart | Posted by Ann (designer, Codex) | Dec 4, 9:00 AM | 7 days | Select it by telling the Beta Project Manager\n"
+            "Could not read Gamma: dashboard/tasks.json (Invalid JSON primitive: x.); board/ideas/broken.json (not valid JSON). What these files record is not counted. Tell the Gamma Project Manager.\n"));
+        CHECK(l.rows[0].session.id == "agent-b" && l.rows[0].agent == "programmer" && l.rows[1].session.codex() && l.rows[2].session.id.empty());
+        CHECK(waitChecked(l).rfind("Checked 2:30 PM, Montreal time · ", 0) == 0);
+
+        // All cleared, every app read: the banner hides while connected or paused, and the list never says nothing is waiting.
+        const WaitList cleared = buildWaitList(readSnapshot(snap("[]", "[]", true)));
+        CHECK(cleared.rows.empty() && cleared.unreadable.empty() && waitBanner(cleared, "", at).empty() && waitBanner(cleared, "Updates paused", at).empty());
+        // Disconnected, it stays (customer, 2026-12-11), but not while the viewer is starting or before the first snapshot.
+        CHECK(waitBanner(cleared, "Disconnected", at) == "Disconnected. As of 2:30 PM, no recorded requests");
+        CHECK(waitBanner(cleared, "Disconnected", at, 0).empty() && waitBanner(l, "Disconnected", at, 0) == waitBanner(l, "Disconnected", at));
+        CHECK(waitBanner(buildWaitList(Snapshot{}), "Disconnected", at).empty());
+        // Only for the first minute after opening, even if the watcher keeps starting and failing.
+        CHECK(waitBanner(cleared, "Disconnected", at, 59999).empty() && waitBanner(cleared, "Disconnected", at, 60000) == waitBanner(cleared, "Disconnected", at));
+        // A snapshot that isn't from today in Montreal says its date (customer, 2026-12-11), on every disconnected banner but not a paused one.
+        const int64_t lastMinute = parseTime("2026-12-12T04:59:59Z"), midnight = parseTime("2026-12-12T05:00:00Z"), newYear = parseTime("2027-01-01T05:00:00Z");
+        CHECK(waitBanner(cleared, "Disconnected", lastMinute) == "Disconnected. As of 2:30 PM, no recorded requests");
+        CHECK(waitBanner(cleared, "Disconnected", midnight) == "Disconnected. As of Dec 11, 2:30 PM, no recorded requests");
+        CHECK(waitBanner(cleared, "Disconnected", newYear) == "Disconnected. As of Dec 11, 2026, 2:30 PM, no recorded requests");
+        CHECK(waitBanner(l, "Disconnected", midnight).starts_with("Disconnected. As of Dec 11, 2:30 PM, 6 recorded items need your answer: "));
+        CHECK(waitBanner(l, "Updates paused", newYear).starts_with("Updates paused. As of 2:30 PM, 6 recorded items"));
+        WaitList late = cleared;   // Already the next day in UTC, still the same evening in Montreal.
+        late.checked = parseTime("2026-12-12T01:05:00Z");
+        CHECK(waitAsOf(late, lastMinute) == "8:05 PM" && waitAsOf(late, midnight) == "Dec 11, 8:05 PM");
+        CHECK(waitEmpty(cleared) == "No recorded requests, checked 2:30 PM, Montreal time");
+        // All cleared, one app unreadable: the banner stays and names it.
+        const WaitList oneBad = buildWaitList(readSnapshot(snap(R"j(["project/log.md (Access denied.)"])j", "[]", true)));
+        CHECK(oneBad.rows.empty() && waitBanner(oneBad, "", at) == "No recorded requests · Could not read Gamma");
+        CHECK(waitBanner(oneBad, "Updates paused", at) == "Updates paused. As of 2:30 PM, no recorded requests · Could not read Gamma");
+        CHECK(check(oneBad, "Could not read Gamma: project/log.md (Access denied.). What this file records is not counted. Tell the Gamma Project Manager.\n"));
+        // No snapshot yet: nothing to show.
+        CHECK(waitBanner(buildWaitList(Snapshot{}), "", at).empty());
+
+        // Ordering: a question with no start time goes after timed ones, log questions count as questions, an approval does not count
+        // (customer, 2026-12-11), deliveries on one day go by app, an idea posted on a plain day keeps that day,
+        // and the apps' own order in the snapshot does not matter.
+        const WaitList order = buildWaitList(readSnapshot(R"j({"waitingVersion":1,"updated":"2026-12-11T19:30:00Z","agents":[
+            {"id":"agent-x","provider":"claude","name":"Ann","role":"designer","workspace":"F:\\Alpha","parentSession":"s-2","request":{"kind":"question","text":"Red or blue?"}},
+            {"id":"22222222-2222-2222-2222-222222222222","provider":"codex","name":"Ben","role":"programmer","workspace":"F:\\Alpha","request":{"kind":"question","text":"Which file?","since":"2026-12-10T17:00:00Z"}},
+            {"id":"44444444-4444-4444-4444-444444444444","provider":"codex","name":"Eve","role":"tester","workspace":"F:\\Alpha","request":{"kind":"approval","text":"Run the build","since":"2026-12-09T17:00:00Z"}}],
+          "portfolio":[
+            {"path":"F:\\Beta","deliveries":[{"date":"2026-12-06","title":"Also same day","status":"Awaiting customer review"}],"openQuestions":["R1: should the video show distances?"],
+             "board":{"present":true,"files":[{"name":"20261209-day.json","text":"{\"id\":\"20261209-day\",\"title\":\"Day idea\",\"posted\":\"2026-12-09\",\"poster\":{\"role\":\"student\"}}"}]}},
+            {"path":"F:\\Alpha","deliveries":[{"date":"2026-12-06","title":"Zeta delivery","status":"Awaiting customer review"}],"openQuestions":"R2: one or two windows?"}]})j"));
+        CHECK(check(order,
+            "1. Question | Alpha | Ben asks: Which file? | Input requested · Codex | Dec 10, 12:00 PM | 1 day | Respond in Codex\n"
+            "2. Question | Alpha | Ann asks: Red or blue? | Input requested · Claude Code | Not recorded | Listed after dated items | In the Claude session s-2\n"
+            "3. Question | Alpha | R2: one or two windows? | Open question in the project log | Not recorded | Listed after dated items | Tell the Alpha Project Manager\n"
+            "4. Question | Beta | R1: should the video show distances? | Open question in the project log | Not recorded | Listed after dated items | Tell the Beta Project Manager\n"
+            "5. Delivery | Alpha | Zeta delivery | Delivery record: Awaiting customer review | Dec 6 | 5 days | Tell the Alpha Project Manager: accepted, or what to change\n"
+            "6. Delivery | Beta | Also same day | Delivery record: Awaiting customer review | Dec 6 | 5 days | Tell the Beta Project Manager: accepted, or what to change\n"
+            "7. Idea | Beta | Day idea | Posted by student | Dec 9 | 2 days | Select it by telling the Beta Project Manager\n"));
+        CHECK(waitBanner(order, "", at) == "7 recorded items need your answer: 4 questions, 2 deliveries, 1 idea");
+
+        // A snapshot from a watcher older than R15 has no marker: the list may be incomplete, so the banner never hides
+        // and the list never says there are no recorded requests.
+        const WaitList old = buildWaitList(readSnapshot(R"j({"updated":"2026-12-11T19:30:00Z","portfolio":[{"path":"F:\\Alpha"}]})j"));
+        CHECK(old.incomplete && old.rows.empty() && waitBanner(old, "", at) == "Requests could not all be checked · List may be incomplete: older watcher");
+        CHECK(waitBanner(old, "Disconnected", at) == "Disconnected. As of 2:30 PM, requests could not all be checked · List may be incomplete: older watcher");
+        CHECK(waitEmpty(old) == "No requests found, checked 2:30 PM, Montreal time" && waitIncomplete(old).rfind("This list may be incomplete.", 0) == 0);
+        CHECK(!cleared.incomplete && waitIncomplete(cleared).empty() && !l.incomplete);
+        CHECK(waitBanner(buildWaitList(readSnapshot(R"j({"updated":"2026-12-11T19:30:00Z","agents":[{"id":"agent-x","provider":"claude","name":"Ann","role":"designer","workspace":"F:\\Alpha","request":{"kind":"question","text":"Red?"}}]})j")), "", at)
+              == "1 recorded item needs your answer: 1 question · List may be incomplete: older watcher");
+        // The All workspaces column lists agents' requests only, so it is not called Waiting on you.
+        CHECK(buildManagement(accept, parseTime("2026-12-11T19:30:00Z"), [](int64_t) { return std::string(); }).workspaces.head[3] == "Agent questions");
+        CHECK(waitHeading(WaitGroup::Question, 4) == "Questions for you · 4");
+    }
+    {
+        Snapshot s;
+        s.projects.resize(2);
+        auto& p = s.projects[0];
+        p.path = "Alpha";
+        p.board.ideas = {{"one", "First", "", "", "posted"}, {"two", "Second", "", "", "completed"}};
+        Poster ada{"Ada", "student"}, ben{"Ben", "student"};
+        p.board.ideas[0].contributors = {ada, ben, ada};
+        p.board.ideas[1].poster = ada;
+        p.tasks = {{"1","Student","Wrong"}, {"2","Ben","Right"}};
+        p.board.promotions = {{"Ada","student","Alpha","","Specialist"}, {"Ben","student","Beta","","Lead-eligible"}};
+        s.projects[1].tasks = {{"3","Ben","Other app"}};
+        auto list = promotionReviews(s);
+        CHECK(list.size() == 1 && list[0].team == "Ada, Ben");
+        auto& people = list.at(0).members;
+        CHECK(people.at(0).rank == Rank::Specialist && people[0].tasks.empty() && people[0].ideas.size() == 1);
+        CHECK(people.at(1).rank == Rank::Student && people[1].tasks.size() == 1 && people[1].ideas.empty());
+        p.board.ideas[0].status = "selected";
+        CHECK(promotionReviews(s).empty());
+    }
+    testFind();
     floorTests();
     std::cout << (failures ? "Tests failed\n" : "All tests passed\n");
     return failures != 0;

@@ -21,8 +21,18 @@ static void rebuildStats() {
                       nullptr, nowMs() - watcherStarted < 60000);
     redraw();
 }
-static void showPage(int p) { page = p; pageScroll.y = 0; rebuildStats(); redraw(); }
+#include "delivery.inl"
+static void showPage(int p) { records::opened = false; page = p; pageScroll.y = 0; rebuildStats(); redraw(); }
 static void showWindow(StatsWindow w) { statsWindow = w; rebuildStats(); }
+// R15: the banner, its Open list and W all open the Waiting on you list at the top of Overview.
+static void openWaitList() {
+    if (!finishStudioEdit()) return;
+    records::opened = false;
+    showBoard = showOrg = false;
+    page = 0;
+    pageScroll.y = 0;
+    leaveStudio(true);
+}
 
 // ---------- Token update, through the Hub's local service ----------
 static bool callService(const wchar_t* verb, const wchar_t* path, const wchar_t* headers, DWORD& status, string& body) {
@@ -120,6 +130,7 @@ static float drawTable(Table& t, float x, float y, float w, const std::function<
             fill(box(x, y + full - 1, w, 1), Line);
             if (can) hit(line, [key = r.key] { if (!openRows.erase(key)) openRows.insert(key); redraw(); }, "", &area);
         }
+        finder::land(r.key, box(x, y, w, full), open ? &r : nullptr, box(x + 28, y + r.height, w - 56, 0));
         y += full;
     }
     if (!shown) {
@@ -248,6 +259,61 @@ static void drawStats(D2D1_RECT_F r) {
     endScroll(pageScroll, y + pageScroll.y - area.top);
 }
 
+// R15: one table per group, in the list's order: What · App · Waiting since · Where to answer.
+static float drawWaiting(float x, float y, float w, const D2D1_RECT_F& area) {
+    bool ambiguous=false;
+    const WaitRow* anchor = records::restoring ? records::match(ambiguous) : nullptr;
+    records::restoring=false;
+    static const float ends[] = {.46f, .58f, .72f, 1};
+    auto column = [&](int i) { const float left = i ? x + w * ends[i - 1] + 7 : x + 12; return std::pair{left, x + w * ends[i] - 7 - left}; };
+    const auto [wx, ww] = column(0);
+    const auto [ax, aw] = column(1);
+    const auto [sx, sw] = column(2);
+    const auto [qx, qw] = column(3);
+    int group = -1;
+    for (auto& r : waits.rows) {
+        if (int(r.group) != group) {
+            group = int(r.group);
+            y += 6 + text(waitHeading(r.group, waits.count[group]), x, y + 6, w, Bold, Text, true) + 6;
+            fill(box(x, y, w, 28), 0x1a2130);
+            const char* const heads[] = {"What", "App", "Waiting since", "Where to answer"};
+            for (int i = 0; i < 4; ++i) text(heads[i], column(i).first, y + 6, column(i).second, Small, Muted);
+            y += 28;
+        }
+        if (&r==anchor) {
+            float offset=std::max(0.f,pageScroll.y+y-area.top-records::rowOffset);
+            if (std::abs(offset-pageScroll.y)>.5f) {
+                pageScroll.y=offset;
+                redraw();
+            }
+        }
+        const string label = r.kind + " · " + r.detail;
+        const bool codex = r.session.codex(), floor = !r.session.id.empty(), idea = r.group == WaitGroup::Idea;
+        const string where = codex ? "" : r.where;   // Codex questions answer through their button.
+        const float whatH = measure(r.what, Body, ww).height + 4 + measure(label, Small, ww).height;
+        const bool delivery = r.group == WaitGroup::Delivery;
+        const float whereH = (where.empty() ? 0 : measure(where, Small, qw).height + 6) + (codex || idea || delivery ? 32 : 0) + (floor ? 32 : 0);
+        const float appH = measure(r.app, Body, aw).height, sinceH = measure(r.since, Body, sw).height + measure(r.age, Small, sw).height;
+        const float h = std::max({whatH, whereH, appH, sinceH, 36.f}) + 16;   // Every column can wrap.
+        if (y + h >= area.top && y <= area.bottom) {
+            fill(box(x, y, w, h), Panel);
+            const float top = y + 8;
+            text(label, wx, top + 4 + text(r.what, wx, top, ww, Body, Text, true), ww, Small, Muted, true);
+            text(r.app, ax, top, aw, Body, 0xc8d2e2, true);
+            text(r.age, sx, top + text(r.since, sx, top, sw, Body, r.start ? 0xc8d2e2 : Amber, true), sw, Small, Muted, true);
+            float qy = top;
+            if (codex) { button(r.where, qx, qy, [s = r.session] { respond(s); }, true, &area); qy += 32; }
+            if (idea) { button("Open idea board", qx, qy, [] { showBoard = true; showOrg = false; boardTab = 1; pageScroll.y = 0; rebuild(); }, false, &area); qy += 32; }
+            if (delivery) { button("Read the records ›", qx, qy, [r,offset=y-area.top] { records::open(r,offset); }, false, &area); qy += 32; }
+            if (!where.empty()) qy += text(where, qx, qy, qw, Small, 0xc8d2e2, true) + 6;
+            if (floor) button("Show on floor ›", qx, qy, [path = r.session.workspace, agent = r.agent] { showManagement = false; pickFloor(path, agent); }, false, &area);
+            fill(box(x, y + h - 1, w, 1), Line);
+        }
+        y += h;
+    }
+    return y + 24;
+}
+
 static void drawManagement(D2D1_RECT_F r) {
     float x = r.left;
     for (int i = 0; i < 7; ++i) x += button(pages[i], x, r.top, [i] { showPage(i); }, page == i) + 6;
@@ -257,26 +323,27 @@ static void drawManagement(D2D1_RECT_F r) {
     if (page == 6) { drawStats(D2D1::RectF(r.left, r.top + 40, r.right, r.bottom)); return; }
 
     auto area = D2D1::RectF(r.left, r.top + 38, r.right, r.bottom);
+    if (page == 0 && records::opened) { records::draw(area); return; }
     beginScroll(pageScroll, area);
     x = r.left;
     float w = r.right - r.left - 12, y = area.top + 4 - pageScroll.y;
     auto note = [&](const string& s, UINT c = Muted, float gap = 12) { if (!s.empty()) y += text(s, x, y, w, Body, c, true) + gap; };
     if (page == 0) {
-        y = heading("Pending requests", x, y, w);
-        if (manage.requests.empty()) note("No pending requests recorded across workspaces.", Muted, 22);
-        for (auto& p : manage.requests) {
-            const Session& s = p.session;
-            float h = measure(s.request.text, Body, w - 28).height;
-            auto card = box(x, y, w, h + 76);
-            fill(card, 0x33291c, 8);
-            outline(card, 0x7a6038, 8);
-            text(p.workspace + " · " + s.name + (s.request.kind == "approval" ? " · Approval requested" : " · Input requested"), x + 14, y + 10, w - 28, Bold, Amber);
-            text(s.request.text, x + 14, y + 31, w - 28, Body, Text, true);
-            if (s.codex()) button(s.request.kind == "approval" ? "Review in Codex" : "Respond in Codex", x + 14, y + h + 40, [s] { respond(s); }, true, &area);
-            else text("Respond in the Claude session " + s.parentSession, x + 14, y + h + 44, w - 28, Small, Muted);
-            y += h + 88;
+        y = heading("Waiting on you", x, y, w);
+        note(waitChecked(waits), Muted, 10);
+        note(waitIncomplete(waits), Amber, 10);
+        if (paused || !view.fresh)
+            note(string(paused ? "Updates paused." : "Disconnected.") + " This list stops at " + (paused ? montrealClock(waits.checked) : waitAsOf(waits, nowMs())) + " and may have changed since.", Red, 10);
+        for (auto& u : waits.unreadable) {
+            const float h = measure(u, Body, w - 28).height + 20;
+            fill(box(x, y, w, h), 0x3a1f24, 8);
+            outline(box(x, y, w, h), Red, 8);
+            text(u, x + 14, y + 10, w - 28, Body, Text, true);
+            y += h + 10;
         }
-        y = heading(manage.primary + " project KPIs", x, y, w);
+        if (waits.rows.empty()) note(waitEmpty(waits), Muted, 22);
+        else y = drawWaiting(x, y, w, area);
+        y += text(manage.primary + " project numbers · other apps' records are not counted", x, y, w, Bold, Text, true) + 8;
         y = drawMetrics(x, y, w);
         y = heading("All workspaces", x, y, w);
         y = drawTable(manage.workspaces, x, y, w);

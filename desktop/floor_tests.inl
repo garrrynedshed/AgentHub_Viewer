@@ -1,6 +1,7 @@
 // R13: the floor's rules. Included into tests.cpp, which calls floorTests().
 #include "floor_route.hpp"
 #include "lounge.hpp"
+#include "name_tags.hpp"
 #include <random>
 
 // Shaped like the customer's floor: a full 4 x 2 grid with eight rooms.
@@ -236,6 +237,9 @@ static void roomSigns() {
     CHECK(office::placeOffices(packed, {records[0]}) == full && packed.count == 30);
     const int erlang = l.officeFor(app, "erlang"), ada = l.officeFor(app, "ada");
     CHECK(office::roomName(l, erlang, records) == "ERLANG'S OFFICE" && office::roomName(l, ada, records) == "ADA'S OFFICE" && floorSteps(l, erlang, ada) == 1);
+    CHECK(office::floorSign(l, erlang, records) == "Office" && office::floorSign(l, ada, records) == "Office");
+    CHECK(office::floorSign(l, erlang, {}) == "Office" && office::floorSign(l, 2, records) == "ENGINEERING");
+    CHECK(office::roomNamed(l, "Erlang's Office", records) == erlang);
     CHECK(office::roomNamed(l, "Ada's Office", records) == ada);
     // The record is gone, the customer changes the room's type, or Erlang moves out: the plain name.
     CHECK(office::roomName(l, erlang, {}) == "ROOM " + std::to_string(erlang + 1) + " \xC2\xB7 Office");
@@ -270,7 +274,9 @@ static void furnitureOutlines() {
         {4, {{65, 70, 185, 118}, {77, 49, 167, 137}, {176, 9, 242, 51}, plant}, {{88, 126, 0, 34}, {156, 126, 0, 34}, {122, 126, 0, 34}}},
         {5, {{18, 63, 116, 107}, {55, 108, 77, 130}, {161, 62, 212, 88}, plant}, {{66, 119, 0, 34}}},
         {6, {plant}, {}},
-        {7, {{73, 69, 171, 113}, {110, 114, 132, 136}, plant}, {{121, 125, 0, 34}}},
+        {7, {{22, 43, 86, 72}, {46, 72, 61, 87}, {155, 43, 219, 72}, {179, 72, 194, 87},
+             {22, 109, 86, 138}, {46, 138, 61, 153}, {155, 109, 219, 138}, {179, 138, 194, 153}},
+            {{53, 79, 68, 0}, {186, 79, -65, 0}, {53, 145, 68, 0}, {186, 145, -65, 0}}},
         {8, {{60, 70, 180, 118}, {72, 49, 162, 137}, plant}, {{83, 126, 0, 34}, {151, 126, 0, 34}, {117, 126, 0, 34}}},
         {9, {{39, 40, 206, 116}, {110, 116, 132, 138}, plant}, {{121, 127, 0, 34}}},
         {10, sofas, sofaSeats}};
@@ -282,9 +288,22 @@ static void furnitureOutlines() {
         // Where the door faces up, what stands on the floor is a mirror image 32 units lower. The plant, the wall and the lounge stay.
         if (!opensDown && want.id != 10) {
             for (auto& b : blocks) if (b != plant && b.t != 9) b = {b.l, 222 - b.b, b.r, 222 - b.t};
-            for (auto& c : chairs) c = {c.x, 222 - c.y, 0, -34};
+            for (auto& c : chairs) c = {c.x, 222 - c.y, c.dx, -c.dy};
         }
         CHECK(got.blocks == blocks && got.chairs == chairs);
+        if (want.id == 7) {
+            const int slot = l.slotFor(7);
+            const auto r = l.room(slot);
+            const office::Point hall{r.x + office::roomWidth / 2, l.hallY(slot)};
+            auto assigned = office::seats(l, slot);
+            CHECK(assigned.size() >= 4);
+            for (size_t i = 0; i < chairs.size(); ++i) {
+                const office::Point chair{r.x + chairs[i].x, r.y + chairs[i].y};
+                CHECK(assigned.size() > i && assigned[i].x == chair.x && assigned[i].y == chair.y);
+                const auto path = office::walkingPath(l, hall, {}, slot, chair);
+                CHECK(!path.empty() && path.back().x == chair.x && path.back().y == chair.y);
+            }
+        }
         for (const auto& b : got.blocks) CHECK(b.l >= 6 && b.t >= 6 && b.b <= office::roomHeight - 6);
         for (const auto& i : office::roomItems(l, l.slotFor(want.id)))
             CHECK(i.flipped == (!opensDown && want.id != 10 && i.piece != office::Piece::Plant && i.piece != office::Piece::OrgChart && i.piece != office::Piece::WallTv));
@@ -331,13 +350,16 @@ static void seatsAreClear() {
             const auto path = office::walkingPath(l, door, {}, slot, all[i]);
             CHECK(!path.empty() && path.back().x == all[i].x && path.back().y == all[i].y);
             if (path.empty()) continue;
-            if (chair) {  // Desk chairs and sofas come first and the last 34 units to one are a straight step.
+            if (chair) {  // Desk chairs and sofas come first, with a straight last step from the aisle.
                 const auto c = items.chairs[i];
                 const auto before = path.size() > 1 ? path[path.size() - 2] : door;
                 CHECK(all[i].x == r.x + c.x && all[i].y == r.y + c.y && stepLength(before, all[i]) >= 33);  // The right sofa is a unit nearer.
                 CHECK(c.dx ? before.y == all[i].y && (before.x > all[i].x) == (c.dx > 0) : before.x == all[i].x && (before.y > all[i].y) == (c.dy > 0));
             } else CHECK(all[i].y - r.y >= 37 + office::iconReach);
             float left = walkLength(door, path);
+            const int seatApproach = chair ? std::abs(items.chairs[i].dx) + std::abs(items.chairs[i].dy) : 0;
+            auto otherDesks = items.blocks;
+            if (id == 7 && chair) otherDesks.erase(otherDesks.begin() + 2*i, otherDesks.begin() + 2*i + 2);
             auto at = door;
             bool clear = true;
             for (auto next : path) {
@@ -345,8 +367,11 @@ static void seatsAreClear() {
                 const float n = stepLength(at, next);
                 for (float d = 0; d <= n; ++d, --left) {
                     const float x = at.x + (n ? (next.x - at.x) * d / n : 0) - r.x, y = at.y + (n ? (next.y - at.y) * d / n : 0) - r.y;
-                    for (float zoom : {11 / 16.f, .727f, 1.4f})
-                        clear &= !iconTouches(walls, x, y, zoom) && ((chair && left < 34) || !iconTouches(items.blocks, x, y, zoom));
+                    for (float zoom : {11 / 16.f, .727f, 1.4f}) {
+                        clear &= !iconTouches(walls, x, y, zoom);
+                        if (left >= seatApproach) clear &= !iconTouches(items.blocks, x, y, zoom);
+                        else if (id == 7) clear &= !iconTouches(otherDesks, x, y, zoom);
+                    }
                 }
                 ++left;
                 at = next;
@@ -926,7 +951,326 @@ static void acceptance() {
     CHECK(seats["ada"].room == 8 && seats["ben"].room != 9);
 }
 
+static bool keeps(office::SavedFloor& floor, const office::Layout& next, bool byCustomer) { return office::saveFloor(floor, next, byCustomer) == office::Saving::Saved; }
+
+// R13 revision 4: each app has its own floor, and an office exists only on the floor of the app whose board records it.
+static void separateFloors() {
+    namespace fs = std::filesystem;
+    const auto folder = fs::temp_directory_path() / ("agenthub-floor-test-" + std::to_string(_getpid()));
+    const auto shared = folder / "office-layout.local.txt";
+    const std::string hub = "F:\\Maple_Office", sim = "F:\\Sample_Lab";
+    fs::create_directories(folder);
+    auto put = [](const fs::path& file, const std::string& text) { std::ofstream(file) << text; };
+    auto get = [](const fs::path& file) { std::ostringstream text; text << std::ifstream(file).rdbuf(); return text.str(); };
+    // Named after the whole path, so two folders with one name don't share a floor. Still *.local.txt, which .gitignore covers.
+    CHECK(office::floorFile(shared, hub) == folder / "office-layout.f%3A%5Cmaple_office.local.txt");
+    CHECK(office::floorFile(shared, "F:\\a\\b") != office::floorFile(shared, "F:\\a-b"));
+
+    // Ada's office is in Alpha's board and Ben's is in Beta's.
+    put(shared, savedFloor(sampleFloor()));
+    Snapshot s;
+    std::map<std::string, office::SavedFloor> floors;
+    for (auto [app, who, agent] : {std::tuple{"F:\\Alpha", "Ada", "ada"}, {"F:\\Beta", "Ben", "ben"}, {"F:\\Gamma", "", ""}}) {
+        Project p;
+        p.path = app;
+        for (auto file : {"ada", "ben"}) p.roster.push_back({app, "claude", file, ""});
+        if (*who) {
+            p.board.promotions = {{who, "student", app, "Student", "Specialist"}};
+            p.board.offices = {{agent, app, "Engineering", 100}};
+        }
+        s.projects.push_back(p);
+        floors[app] = office::readFloor(shared, app);
+    }
+    for (auto& p : s.projects) {
+        const auto records = promotedOffices(s, p.board, p.path, p.board.problems);
+        auto next = floors[p.path].plan;
+        CHECK(records.size() == p.board.offices.size() && p.board.problems.empty());
+        if (!records.empty()) CHECK(office::placeOffices(next, records) == std::vector{office::Placing::Changed} && keeps(floors[p.path], next, false));
+    }
+    auto names = [](const office::Layout& l, const std::vector<OfficeRecord>& records) {
+        std::string all;
+        for (int id = office::roleRooms; id < office::maxRooms; ++id) if (l.slotFor(id) >= 0) all += office::roomName(l, id, records) + "|";
+        return all;
+    };
+    const auto alpha = office::readFloor(shared, "F:\\Alpha"), beta = office::readFloor(shared, "F:\\Beta"), gamma = office::readFloor(shared, "F:\\Gamma");
+    const std::string before = "ROOM 7 \xC2\xB7 Workshop|ROOM 8 \xC2\xB7 Meeting room|", lounge = "|ROOM 10 \xC2\xB7 Lounge|";
+    const std::vector<OfficeRecord> adas{{"ada", "F:\\Alpha", "", 100, "Ada"}}, bens{{"ben", "F:\\Beta", "", 100, "Ben"}};
+    CHECK(names(alpha.plan, adas) == before + "ADA'S OFFICE" + lounge && alpha.plan.officeFor("F:\\Beta", "ben") < 0);
+    CHECK(names(beta.plan, bens) == before + "BEN'S OFFICE" + lounge && beta.plan.officeFor("F:\\Alpha", "ada") < 0);
+    CHECK(names(gamma.plan, {}) == before && !fs::exists(gamma.file) && get(shared) == savedFloor(sampleFloor()));
+
+    // A change on one floor is only on that floor, and is there after a restart. A deleted office stays deleted.
+    auto alphaNow = alpha;
+    auto next = alpha.plan;
+    CHECK(next.deleteRoom(next.slotFor(8)) && next.setGrid(6, 3) && next.moveRoom(next.slotFor(1), 17));
+    next.palette = 2;
+    CHECK(keeps(alphaNow, next, true) && savedFloor(office::readFloor(shared, "F:\\Alpha").plan) == savedFloor(next));
+    CHECK(next.placeOffice("F:\\Alpha", "ada", 2, 100) == office::Placing::Unchanged);
+    CHECK(savedFloor(office::readFloor(shared, "F:\\Beta").plan) == savedFloor(beta.plan) && savedFloor(office::readFloor(shared, "F:\\Gamma").plan) == savedFloor(gamma.plan));
+
+    // Moving over a floor like the customer's on 2026-12-11: rooms moved by hand, then Erlang's office and its lounge, which grew the floor up a row.
+    const std::string saved = "4 10\nv6 0 3 0\n4 7 6 5 10 11 9 8 2 3 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \n"
+        "0 0 0 0 0 0 3 2 1 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n5\n\"F:\\\\Maple_Office\" \"designer\" 1\n\"F:\\\\Maple_Office\" \"erlang\" 8\n"
+        "\"F:\\\\Maple_Office\" \"general-purpose\" 6\n\"F:\\\\Maple_Office\" \"project lead\" 0\n\"F:\\\\Maple_Office\" \"student\" 3\n"
+        "4 2 0 1 1\n\"F:\\\\Maple_Office\" \"erlang\" 1796947200000\n";
+    put(shared, saved);
+    office::Layout was;
+    CHECK(bool(std::istringstream(saved) >> was));
+    auto own = office::readFloor(shared, hub), other = office::readFloor(shared, sim);
+    CHECK(!own.unread && !other.unread && savedFloor(own.plan) == saved);
+    CHECK(own.plan.placeOffice(hub, "erlang", 2, 1796947200000) == office::Placing::Unchanged);
+    auto sameRooms = [&](const office::Layout& l) {  // All but Erlang's: same cell, type, door and hall.
+        bool same = l.slotFor(8) < 0 && l.count == 9 && l.columns == was.columns && l.slotCount() == was.slotCount() && l.palette == was.palette && l.mainHall().y == was.mainHall().y;
+        for (int id = 0; id < office::maxRooms; ++id)
+            if (id != 8) same &= l.slotFor(id) == was.slotFor(id) && l.roomType(id) == was.roomType(id) && (l.slotFor(id) < 0 || l.opensDown(l.slotFor(id)) == was.opensDown(was.slotFor(id)));
+        return same;
+    };
+    CHECK(sameRooms(other.plan) && other.plan.valid() && other.plan.officeFor(hub, "erlang") < 0 && other.plan.officeFor(hub, "designer") < 0);
+    CHECK(keeps(other, other.plan, true) && sameRooms(office::readFloor(shared, sim).plan) && get(shared) == saved);  // Also once it is saved.
+    // The first office recorded for the other app goes in without moving a room, and no second lounge comes with it.
+    const auto untouched = other.plan;
+    CHECK(other.plan.placeOffice(sim, "ada", 2, 100) == office::Placing::Changed && keptPlaces(untouched, other.plan) && lounges(other.plan) == 1 && other.plan.count == 10);
+    // An office that another app's own agent also uses, or that the customer made something else, stays. So does a department.
+    auto mixed = was;
+    CHECK(mixed.assignOffice(sim, "ada", 8) && mixed.forApp(sim).officeFor(sim, "ada") == 8 && mixed.forApp("F:\\Third").slotFor(8) < 0);
+    mixed = was;
+    CHECK(mixed.setRoomType(8, office::RoomType::Workshop) && mixed.forApp(sim).count == 10);
+    mixed = was;
+    CHECK(mixed.assignOffice(hub, "erlang", 2) && mixed.forApp(sim).count == 10 && mixed.forApp(sim).slotFor(2) == was.slotFor(2));
+
+    // Every spelling of an app's folder is one floor, one file and one set of assignments, whichever spelling saved them.
+    for (const std::string spelling : {"f:\\maple_office", "F:/Maple_Office/", "f:/MAPLE_office"}) {
+        auto floor = office::readFloor(shared, spelling);
+        CHECK(floor.file == own.file && savedFloor(floor.plan) == saved && floor.plan.officeFor(spelling, "erlang") == 8 && floor.plan.officeFor(spelling, "designer") == 1);
+        CHECK(floor.plan.placeOffice(spelling, "erlang", 2, 1796947200000) == office::Placing::Unchanged && floor.plan.moveRoom(4, 7) && keeps(floor, floor.plan, true));
+        const auto reopened = office::readFloor(shared, hub);
+        CHECK(reopened.plan.count == 10 && reopened.plan.officeFor(hub, "erlang") == 8 && reopened.plan.officeFor(hub, "student") == 3 && reopened.plan.slotFor(0) == 7);
+        fs::remove(floor.file);
+    }
+    // A file with both spellings, from before: the first assignment counts, and a deleted office stays deleted.
+    office::Layout both;
+    std::istringstream twice("4 10\nv6 0 3 0\n4 7 6 5 10 11 9 8 2 3 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1\n"
+        "0 0 0 0 0 0 3 2 1 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n2\n\"F:\\\\App\" \"designer\" 1\n\"f:\\\\app\" \"designer\" 6\n4 2 0 1 2\n\"F:\\\\App\" \"erlang\" 100\n\"f:\\\\app\" \"erlang\" 200\n");
+    CHECK(bool(twice >> both) && both.officeFor("f:/app", "designer") == 1 && both.placeOffice("F:\\App", "erlang", 2, 200) == office::Placing::Unchanged);
+    std::istringstream repeated("3 6\nv5 0 0 0\n0 1 2 3 4 5 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1\n"
+        "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n2\n\"F:\\\\App\" \"designer\" 1\n\"F:\\\\App\" \"designer\" 2\n");
+    CHECK(!(repeated >> both));
+
+    // A floor that can't be read is not written over for a record. The customer's own change keeps a copy of it first.
+    const auto file = office::floorFile(shared, sim);
+    put(file, "half a fl");
+    auto damaged = office::readFloor(shared, sim);
+    CHECK(damaged.unread && !keeps(damaged, was, false) && damaged.unread && get(file) == "half a fl");
+    auto backup = file;
+    backup += ".bak";
+    CHECK(office::standInNotice(damaged).starts_with("Stand-in rooms: your saved floor could not be read."));
+    CHECK(keeps(damaged, was, true) && !damaged.unread && get(backup) == "half a fl" && get(file) == savedFloor(was) && office::standInNotice(damaged).empty());
+    // The next damaged file gets its own copy.
+    put(file, "another");
+    damaged = office::readFloor(shared, sim);
+    auto second = backup;
+    second += "2";
+    CHECK(keeps(damaged, was, true) && get(backup) == "half a fl" && get(second) == "another");
+    // A good floor that another program is holding: stand-in rooms are never saved over it, and it comes back by itself.
+    auto hold = [](const fs::path& held) { return CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); };
+    HANDLE lock = hold(file);
+    auto held = office::readFloor(shared, sim);
+    CHECK(held.unread && held.inUse && office::standInNotice(held).starts_with("Stand-in rooms: your saved floor is in use by another program."));
+    CHECK(office::saveFloor(held, office::Layout{}, true) == office::Saving::Failed && !office::rereadFloor(held) && held.inUse);
+    CloseHandle(lock);
+    auto waited = held;
+    CHECK(office::rereadFloor(waited) && !waited.unread && savedFloor(waited.plan) == savedFloor(was) && !office::rereadFloor(waited));
+    CHECK(office::saveFloor(held, office::Layout{}, true) == office::Saving::Reread && savedFloor(held.plan) == savedFloor(was) && get(file) == savedFloor(was));
+    CHECK(get(backup) == "half a fl" && get(second) == "another" && !fs::exists(fs::path(backup) += "3"));
+    // The same on the first start, when only the shared floor is there.
+    put(shared, saved);
+    lock = hold(shared);
+    auto first = office::readFloor(shared, "F:\\First");
+    CHECK(first.inUse && office::saveFloor(first, office::Layout{}, true) == office::Saving::Failed && !fs::exists(first.file));
+    CloseHandle(lock);
+    CHECK(office::saveFloor(first, office::Layout{}, true) == office::Saving::Reread && sameRooms(first.plan) && !fs::exists(first.file) && get(shared) == saved);
+    // The same for the shared one, which is never written at all.
+    put(shared, "half a fl");
+    auto lost = office::readFloor(shared, "F:\\New");
+    CHECK(lost.unread && !keeps(lost, was, false) && !fs::exists(lost.file) && keeps(lost, was, true) && fs::exists(lost.file) && get(shared) == "half a fl");
+    // No floor yet, and a floor that must not be saved.
+    auto fresh = office::readFloor(folder / "none.local.txt", sim);
+    CHECK(!fresh.unread && savedFloor(fresh.plan) == savedFloor(office::Layout{}));
+    fresh.file.clear();
+    CHECK(keeps(fresh, was, false) && savedFloor(fresh.plan) == savedFloor(was));
+    fs::remove_all(folder);
+}
+
+// R25: how wide DirectWrite draws each text the rules below try, in Segoe UI Semibold 10. Recorded by
+// prototypes/R25-names-on-the-floor/build-check/tally.cpp, because these tests do not link DirectWrite.
+static float tagWidth(const std::string& s) {
+    static const std::map<std::string, float> recorded{
+        {"E. D. Keeper", 53.755f}, {"E. D. Keepe…", 58.188f}, {"E. D. Keep…", 52.876f}, {"E. D. Kee…", 46.851f}, {"E. D. Ke…", 41.538f},
+        {"E. D. K…", 36.343f}, {"E. D.…", 27.485f}, {"E. Document Keeper", 92.041f}, {"E. D…", 25.073f}, {"E.…", 15.723f}, {"Erlang", 28.569f},
+        {"Erlan…", 30.679f}, {"Erla…", 24.844f}, {"Erl…", 19.624f}, {"Executive Document Keeper", 126.899f}, {"P. Manager", 50.015f},
+        {"P. Manage…", 54.448f}, {"P. Manag…", 49.136f}, {"P. Mana…", 43.110f}, {"P. Man…", 37.891f}, {"P. Ma…", 32.056f}, {"P. M…", 26.836f},
+        {"P. Peterkin", 46.543f}, {"P. Peterki…", 48.843f}, {"P. Peterk…", 46.597f}, {"P. Peterson", 49.028f}, {"P. Peterso…", 51.328f},
+        {"P. Peters…", 45.356f}, {"P. Peter…", 40.229f}, {"P. Pete…", 37.280f}, {"P. Pet…", 32.026f}, {"P. Pe…", 28.413f}, {"P. P…", 21.997f},
+        {"P. Two", 27.964f}, {"P. Tw…", 29.712f}, {"P. T…", 22.314f}, {"P.…", 14.844f}, {"Peirce", 27.061f}, {"Peirc…", 29.883f}, {"Peir…", 24.517f},
+        {"Pei…", 21.567f}, {"Programmer", 57.104f}, {"Programmer Peterkin", 96.938f}, {"Programmer Peterson", 99.424f}, {"Programmer Two", 78.359f},
+        {"Programme…", 61.538f}, {"Programm…", 56.226f}, {"Program…", 47.368f}, {"Progra…", 38.511f}, {"Progr…", 32.539f}, {"Prog…", 29.590f},
+        {"Project Manager", 74.976f}, {"Pro…", 23.564f}, {"Student", 35.391f}, {"Studen…", 39.912f}, {"Stude…", 34.077f}, {"Stud…", 28.765f},
+        {"Stu…", 22.739f}, {"V. Designer", 50.796f}, {"V. Designe…", 55.229f}, {"V. Design…", 49.917f}, {"V. Desig…", 44.082f}, {"V. Desi…", 38.057f},
+        {"V. Des…", 35.444f}, {"V. De…", 31.133f}, {"V. D…", 25.249f}, {"V.…", 15.898f}, {"Visual Designer", 70.039f}};
+    const auto found = recorded.find(s);
+    if (found == recorded.end()) { CHECK(!"No width recorded"); std::cout << "  for: " << s << "\n"; return 1000; }
+    return found->second;
+}
+
+// Worked out apart from the placing: a tag on a badge, its round status mark, another tag, a room's name, MAIN HALL or the floor's edge?
+static bool tagsCover(const office::Layout& l, const std::vector<office::Sitter>& who, const std::vector<office::Tag>& tags, float k) {
+    const float half = office::iconHalf(k), dot = 5.8f * office::iconShrink(k), in = 2 * office::iconShrink(k), slack = .02f;
+    for (size_t i = 0; i < tags.size(); ++i) if (!tags[i].text.empty()) {
+        const auto& t = tags[i].box;
+        auto on = [&](float x0, float y0, float x1, float y1) { return std::min(t.r, x1) - std::max(t.l, x0) > slack && std::min(t.b, y1) - std::max(t.t, y0) > slack; };
+        if (t.l < 0 || t.t < 0 || t.r > l.width() * k + slack || t.b > l.height() * k + slack) return true;
+        for (const auto& s : who) {
+            const float x = s.seat.x * k, y = s.seat.y * k, dotX = x + half - in, dotY = y - half + in;
+            if (on(x - half, y - half, x + half, y + half)) return true;
+            if (std::hypot(std::clamp(dotX, t.l, t.r) - dotX, std::clamp(dotY, t.t, t.b) - dotY) < dot - slack) return true;
+        }
+        for (size_t j = 0; j < i; ++j) if (!tags[j].text.empty() && on(tags[j].box.l, tags[j].box.t, tags[j].box.r, tags[j].box.b)) return true;
+        for (int slot = 0; slot < l.slotCount(); ++slot) if (l.roomAt(slot) >= 0) {  // The sign is 13 units in from the sides, and 22 high.
+            const auto r = l.room(slot);
+            if (on((r.x + 13) * k, (r.y + 15) * k, (r.x + r.w - 13) * k, (r.y + 37) * k)) return true;
+        }
+        const auto hall = l.mainHall();
+        if (on(hall.x * k, (hall.y - 11) * k, (hall.x + 100) * k, (hall.y + 11) * k)) return true;
+    }
+    return false;
+}
+
+// R25's agreed test, but for the first-time user. Both zooms are for a 4 x 3 floor, as the prototype worked them out from the window's size.
+static void nameTags() {
+    constexpr float wide = .625f, narrow = 500 / 1160.f;  // 1240 x 880 and 860 x 880.
+    const std::vector<std::string> names{"Erlang", "Peirce", "Programmer", "Programmer Two", "Executive Document Keeper", "Visual Designer", "Student", "Project Manager"};
+    // How many have a tag. At both sizes, no tag may cover anything, and no two may read the same.
+    auto shown = [](const office::Layout& l, int slot, const std::vector<office::Sitter>& who, float k) {
+        const auto tags = office::placeTags(l, slot, who, k, tagWidth);
+        std::set<std::string> texts;
+        size_t n = 0;
+        for (const auto& t : tags) if (!t.text.empty()) { ++n; texts.insert(t.text); }
+        CHECK(tags.size() == who.size() && texts.size() == n && !tagsCover(l, who, tags, k));
+        return n;
+    };
+    // Every order of so many of the eight names.
+    auto orders = [&](size_t n, auto use) {
+        std::vector<int> pick(names.size());
+        std::iota(pick.begin(), pick.end(), 0);
+        do {
+            use(pick);
+            std::reverse(pick.begin() + n, pick.end());  // On to the next choice of the first n.
+        } while (std::next_permutation(pick.begin(), pick.end()));
+    };
+    // Every kind of room, in the corners and the middle of the first and last rows. 4: the Meeting Room, 7: a shared office, 10: a lounge.
+    for (int id = 0; id < office::roleRooms + 5; ++id) for (int slot : {0, 2, 5, 12, 14, 17}) {
+        auto l = roomOfEachKind(id, slot < 6);
+        l.moveRoom(l.slotFor(id), slot);
+        CHECK(l.roomAt(slot) == id);
+        const auto seats = office::seats(l, slot);
+        auto sit = [&](const std::vector<int>& pick, size_t n) {
+            std::vector<office::Sitter> who;
+            for (size_t i = 0; i < n; ++i) who.push_back({seats[i], names[pick[i]]});
+            return who;
+        };
+        for (size_t n : {1, 2}) orders(n, [&](auto& pick) {
+            CHECK(shown(l, slot, sit(pick, n), wide) == n);
+            shown(l, slot, sit(pick, n), narrow);
+        });
+        if (id == 7) orders(4, [&](auto& pick) { CHECK(shown(l, slot, sit(pick, 4), wide) == 4); shown(l, slot, sit(pick, 4), narrow); });
+        // Not so in a room added as a Meeting room: facing up, its chairs leave some orders of six only one free place.
+        if (id == 4 && (slot == 0 || slot == 17)) orders(6, [&](auto& pick) {
+            CHECK(shown(l, slot, sit(pick, 6), wide) >= 3);
+            if (pick[0] == 0) shown(l, slot, sit(pick, 6), narrow);
+        });
+        // In a lounge a tag depends only on its own seat and the names there, so each name in each seat is every order.
+        if (id == 10) for (int turn = 0; turn < 8; ++turn) {
+            std::vector<int> pick(8);
+            for (int i = 0; i < 8; ++i) pick[i] = (i + turn) % 8;
+            CHECK(shown(l, slot, sit(pick, 8), wide) == 8);
+            shown(l, slot, sit(pick, 8), narrow);
+        }
+    }
+
+    const auto l = roomOfEachKind(10, true);
+    const int lounge = l.slotFor(10), engineering = l.slotFor(2);
+    auto at = [&](int slot, const std::vector<std::string>& who) {
+        std::vector<office::Sitter> all;
+        for (size_t i = 0; i < who.size(); ++i) all.push_back({office::seats(l, slot)[i], who[i]});
+        return all;
+    };
+    // The check above does find a tag on a badge, a mark, another tag, a sign or the edge.
+    for (auto [x, y] : {std::pair{0.f, 0.f}, {11.f, -11.f}}) {
+        auto who = at(engineering, {"Erlang"});
+        const float px = who[0].seat.x * wide + x, py = who[0].seat.y * wide + y;
+        CHECK(tagsCover(l, who, {{{px - 1, py - 1, px + 1, py + 1}, "Erlang"}}, wide));
+    }
+    const auto r = l.room(lounge);
+    CHECK(tagsCover(l, {}, {{{100, 300, 120, 312}, "a"}, {{119, 311, 130, 323}, "b"}}, 1) && !tagsCover(l, {}, {{{100, 300, 120, 312}, "a"}, {{120, 300, 130, 312}, "b"}}, 1));
+    CHECK(tagsCover(l, {}, {{{r.x + 20, r.y + 30, r.x + 40, r.y + 42}, "a"}}, 1) && tagsCover(l, {}, {{{-1, 300, 20, 312}, "a"}}, 1));
+
+    // The short forms. Two that match are both left out, and so is one with fewer than three letters.
+    auto says = [&](int slot, const std::vector<std::string>& who, float k) {
+        std::vector<std::string> all;
+        for (const auto& t : office::placeTags(l, slot, at(slot, who), k, tagWidth)) all.push_back(t.text);
+        return all;
+    };
+    using Texts = std::vector<std::string>;
+    CHECK(says(engineering, {"Programmer", "Programmer Two"}, wide) == (Texts{"Programmer", "P. Two"}));
+    CHECK(says(lounge, {"Executive Document Keeper", "Programmer"}, wide) == (Texts{"E. D. K\xE2\x80\xA6", "Progr\xE2\x80\xA6"}));
+    CHECK(says(lounge, {"Programmer Peterson", "Erlang", "Programmer Peterkin"}, wide) == (Texts{"", "Erlang", ""}));
+    CHECK(says(lounge, {"Programmer Peterson", "Erlang"}, wide)[0] == "P. Pete\xE2\x80\xA6");
+    CHECK(says(lounge, {"Project Manager", "Erlang"}, narrow) == (Texts{"", "Erl\xE2\x80\xA6"}));
+    auto perLetter = [](const std::string& s) { return float(s.size()); };  // A letter beyond ASCII is never cut in half.
+    CHECK(office::shortName("\xC3\x89lodie Ann", 8, perLetter) == "\xC3\x89. Ann" && office::shortName("Jos\xC3\xA9phine", 8, perLetter) == "Jos\xC3\xA9\xE2\x80\xA6");
+    CHECK(office::shortName("Jos\xC3\xA9phine", 7, perLetter) == "Jos\xE2\x80\xA6" && office::shortName("Al", 2, perLetter) == "Al" && office::shortName("", 9, perLetter).empty());
+
+    // Nobody's tag changes in any frame of a walk into a full Meeting Room. As drawMap does, places come from where each walk ends.
+    {
+        const auto plan = roomOfEachKind(4, true);
+        const int room = plan.slotFor(4);
+        const auto chairs = office::seats(plan, room);
+        const auto start = office::seats(plan, plan.slotFor(2))[0];
+        office::Walker walk{start, start};
+        std::vector<office::Tag> before;
+        int frames = 0;
+        for (bool moving = true; moving; ++frames) {
+            moving = office::advanceWalker(walk, plan, room, chairs[5], .28f * 16);
+            std::vector<office::Sitter> who;
+            for (int i = 0; i < 6; ++i) who.push_back({i < 5 ? chairs[i] : walk.goal, names[i]});
+            const auto tags = office::placeTags(plan, room, who, wide, tagWidth);
+            if (frames) CHECK(tags == before);
+            before = tags;
+        }
+        CHECK(frames > 50 && std::count_if(before.begin(), before.end(), [](auto& t) { return !t.text.empty(); }) >= 3);
+    }
+
+    // A role's nickname in Codex never shows. A promoted agent's own name does.
+    LoungeApp app;
+    for (auto [role, name] : {std::pair{"designer", "Gauss"}, {"programmer-two", "Dewey"}, {"student", "student"}, {"ada", "Ada"}}) app.add(role, role, "working", 1).name = name;
+    app.s.projects[0].board.promotions = {{"Ada", "programmer", app.s.primary, "Student", "Specialist"}};
+    app.s.updated = app.now;
+    std::set<std::string> said;
+    for (const auto& a : buildView(app.s, app.s.primary, app.now).agents) said.insert(office::tagName(a));
+    CHECK(said == (std::set<std::string>{"Designer", "Programmer Two", "Student", "Ada"}));
+    Agent a;
+    a.id = "programmer two"; a.name = "Programmer"; a.person = "Programmer-two";
+    CHECK(office::tagName(a) == "Programmer Two");
+    Agent lead, same;  // Two agents on one floor had these names, and their tags read alike.
+    lead.name = "Project lead", same.name = "Project-lead";
+    CHECK(office::tagName(lead) == "Project Lead" && office::tagName(same) == "Project Lead");
+    const Git git;
+    a.git = &git;
+    CHECK(office::tagName(a) == "Git check");
+}
+
 static void floorTests() {
+    separateFloors();
     acceptance();
     loungeWords();
     loungeRule();
@@ -942,4 +1286,5 @@ static void floorTests() {
     floorSizes();
     officesAreAdded();
     floorFillsUp();
+    nameTags();
 }

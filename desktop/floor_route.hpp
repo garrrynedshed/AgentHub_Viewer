@@ -18,11 +18,12 @@ inline float iconHalf(float zoom) { return std::min(std::clamp(13.5f * zoom, 11.
 inline float iconShrink(float zoom) { return std::min(1.f, iconHalf(zoom) / 11); }
 inline float iconClickHalf(float zoom) { return std::max(11.f, iconHalf(zoom)); }
 
-enum class Piece { Desk, Shelf, OrgChart, WallTv, MeetingTable, Workbench, Stool, LeftSofa, RightSofa, CoffeeTable, Plant };
+enum class Piece { Desk, CompactDesk, Shelf, OrgChart, WallTv, MeetingTable, Workbench, Stool, LeftSofa, RightSofa, CoffeeTable, Plant };
 // Where to draw a piece, from its room's top left corner. color: a desk's screen. Flipped: draw it, then mirror it top to bottom, y to flipLine - y.
 struct Item { Piece piece; int x, y; unsigned color = 0; bool flipped = false; };
 constexpr int flipLine = roomHeight + 32;  // 32 lower than a plain mirror image, to leave room inside the door.
 constexpr int seatStep = 34, loungeSeats = 8;
+constexpr float compactDeskScale = .65f;
 
 struct Block { int l, t, r, b; bool operator==(const Block&) const = default; };
 struct Chair { int x, y, dx, dy; bool operator==(const Chair&) const = default; };  // dx, dy: the straight step off it.
@@ -43,12 +44,14 @@ inline std::vector<Item> roomItems(const Layout& layout, int slot) {
         case 4: items = {{Piece::MeetingTable, 0, -12}, {Piece::WallTv, 176, 9}}; break;
         case 5: items = {{Piece::Desk, 18, 63, 0xe9a88f}, {Piece::Shelf, 161, 62}}; break;
         default:
-            if (type == RoomType::Office) items = {{Piece::Desk, 73, 69, 0x9ddffa}};
+            if (type == RoomType::Office) items = {
+                {Piece::CompactDesk, 22, 43, 0x9ddffa}, {Piece::CompactDesk, 155, 43, 0xa0ddba},
+                {Piece::CompactDesk, 22, 109, 0xd5bdf8}, {Piece::CompactDesk, 155, 109, 0xf6c899}};
             if (type == RoomType::MeetingRoom) items = {{Piece::MeetingTable, -5, -12}};
             if (type == RoomType::Workshop) items = {{Piece::Workbench, 0, -6}, {Piece::Stool, 110, 116}};
     }
     for (auto& i : items) i.flipped = !layout.opensDown(slot) && i.piece != Piece::OrgChart && i.piece != Piece::WallTv;
-    items.push_back({Piece::Plant, 213, 160});
+    if (type != RoomType::Office) items.push_back({Piece::Plant, 213, 160});
     return items;
 }
 
@@ -56,6 +59,7 @@ inline std::vector<Item> roomItems(const Layout& layout, int slot) {
 inline Furniture outline(Piece piece) {
     switch (piece) {
         case Piece::Desk: return {{{0, 0, 98, 44}, {37, 45, 59, 67}}, {{48, 56, 0, seatStep}}};
+        case Piece::CompactDesk: return {{{0, 0, 64, 29}, {24, 29, 39, 44}}, {{31, 36, 0, 0}}};
         case Piece::Shelf: return {{{0, 0, 51, 26}}, {}};
         case Piece::OrgChart: return {{{0, 0, 60, 44}}, {}};
         case Piece::WallTv: return {{{0, 0, 66, 42}}, {}};
@@ -78,7 +82,11 @@ inline Furniture furniture(const Layout& layout, int slot) {
             const int t = i.y + b.t, bottom = i.y + b.b;
             all.blocks.push_back({i.x + b.l, i.flipped ? flipLine - bottom : t, i.x + b.r, i.flipped ? flipLine - t : bottom});
         }
-        for (const auto& c : piece.chairs) all.chairs.push_back({i.x + c.x, i.flipped ? flipLine - i.y - c.y : i.y + c.y, c.dx, i.flipped ? -c.dy : c.dy});
+        for (const auto& c : piece.chairs) {
+            const int x = i.x + c.x;
+            const int dx = i.piece == Piece::CompactDesk ? roomWidth / 2 - x : c.dx;
+            all.chairs.push_back({x, i.flipped ? flipLine - i.y - c.y : i.y + c.y, dx, i.flipped ? -c.dy : c.dy});
+        }
     }
     // A lounge: the sofas' four ends, then seats 4 and 5, and 6 and 7, which face each other across the table.
     if (layout.roomType(layout.roomAt(slot)) == RoomType::Lounge)

@@ -1,4 +1,4 @@
-# AgentHub Viewer v3
+# AgentHub Viewer v4
 View Your Agents Working
 
 Agent Hub shows the SimulationDev App team on an office floor and tracks local agent activity, assignments, and project status.
@@ -45,9 +45,24 @@ The native C++ build and tests passed. The team checked the badge workflow and s
 
 See the [guide with screenshots](guide/README.md).
 
-`AgentHub.exe` is the native C++ AgentHub Viewer v3 for Windows 10 and 11. It shows the live office, each agent's work as it happens, and the management pages in one window. Select an agent in the live office to see active Codex delegation links recorded for its role.
+## Changes in v4
 
-The floor grows as the Project Manager gives promoted agents offices, and idle agents wait in the lounge. The idea board shows open ideas, completed ideas and the promotions they led to. Agents in the lounge aren't talking to each other: a lounge session runs only when you ask for one, and it uses AI tokens. See [Offices and the lounge](guide/README.md#offices-and-the-lounge). The first added office changes how `office-layout.local.txt` is saved, and earlier versions can't read it.
+- Press **W** for recorded requests. Choose **Read the records** on a delivery to inspect its test, result and missing evidence. Press **Esc** to go back.
+- Open **Ideas** or **Promotions** for the card view. Promotion decisions stay local until the project manager records them.
+- After at least 15 minutes away, review replies, closed tasks, stops and recording gaps under **While you were away**. Dismiss the card when finished. The Viewer uses elapsed Windows idle time and stores the timing locally.
+- Press **Ctrl+F** to find an agent, task, requirement or idea by name or ID in any app.
+- Names appear beside agents on the floor when there is room. **Details** shows how long a verified Codex reply has been open.
+- **Promotions** lists the approvals that the project manager has not recorded yet. Use **Decline** to turn an idea down. It promotes nobody.
+
+### Privacy
+
+The Viewer masks recognized keys and passwords in activity and new conversation exports. It cannot detect every secret. Keep snapshots, local activity logs, office layouts, decision files and exported conversations private. The original session records are unchanged.
+
+For an upgrade, close the Viewer and stop its previous watcher before replacing the app and its companion files. Keep your local settings. Start the new copy from the repository folder.
+
+`AgentHub.exe` is the native C++ AgentHub Viewer v4 for Windows 10 and 11. It shows the live office, each agent's work as it happens, and the management pages in one window. Select an agent in the live office to see active Codex delegation links recorded for its role.
+
+The floor grows as the Project Manager gives promoted agents offices, and idle agents wait in the lounge. The idea board shows open ideas, completed ideas and the promotions they led to. Agents in the lounge aren't talking to each other: a lounge session runs only when you ask for one, and it uses AI tokens. See [Offices and the lounge](guide/README.md#offices-and-the-lounge). Each workspace keeps its own floor. An assigned office shows **Office** on its sign. Select an agent to see its assignment.
 
 Open **Skills and badge** from an agent's details, then choose **Codex** in Agent Studio to see its role description and the workspace and personal skill files. **Show sources** displays the local path for each entry. The **Claude Code** tab shows the reviewed role summary, plus the role and skill descriptions from the `.claude` folder next to `AgentHub.exe`.
 

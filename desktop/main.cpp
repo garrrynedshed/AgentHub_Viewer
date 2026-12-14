@@ -17,15 +17,19 @@
 #include <initializer_list>
 #include <map>
 #include <set>
+#include "find.hpp"
 #include "live.hpp"
 #include "lounge.hpp"
 #include "manage.hpp"
 #include "model.hpp"
+#include "name_tags.hpp"
 #include "office_colors.hpp"
 #include "office_layout.hpp"
 #include "run_stats.hpp"
+#include "secrets.hpp"
 #include "studio.hpp"
 #include "studio_skills.hpp"
+#include "waiting.hpp"
 
 using std::string;
 using std::vector;
@@ -74,24 +78,27 @@ struct Hit { D2D1_RECT_F r; std::function<void()> click; string tip; };
 using Point = office::Point;
 
 static HWND window;
-static wstring root, snapshotPath, floorPath;  // floorPath: empty if the floor must not be saved.
+static wstring root, snapshotPath, floorPath;  // floorPath: the floor every app used to share. Each app's own is beside it.
 static bool ownSnapshot = false, paused = false, showTasks = false, showLive = false, liveGrew = false, showManagement = false;
 static string selectedFloor, selectedAgent, selectedSession, problem;
 static Snapshot snapshot;
 static View view;
 static LiveLog live;
 static Management manage;
+static WaitList waits;   // R15: built once per snapshot; the banner and Overview both draw it.
 static FILETIME lastWrite{};
 static int64_t watcherStarted = 0;
+static const int64_t opened = nowMs();
 static std::set<string> openTurns, filters;
 static std::map<string, office::Walker> markers;
 static office::IdleSince idle;
 static std::map<string, std::map<string, office::Seat>> seats;  // By workspace and agent.
-static vector<OfficeRecord> officeRecords;
+static std::map<string, vector<OfficeRecord>> officeRecords;  // By workspace, like the floors.
 static std::map<std::pair<string, string>, string> officeWaiting;  // Why an agent's office isn't built yet.
 static Scroll agentScroll, detailScroll, feedScroll, floorScroll, liveScroll, pageScroll;
-static office::Layout officeLayout;
-static bool floorUnread = false, menuOpen = false;
+static std::map<string, office::SavedFloor> floors;  // By appKey.
+static string shownFloor;  // The app whose floor is drawn.
+static bool savesFloors = true, menuOpen = false;
 static vector<std::pair<int, D2D1_RECT_F>> floorCells;
 static int draggedSlot = -1;
 static POINT dragOrigin{};
@@ -120,12 +127,19 @@ static POINT mouse{-1, -1};
 static string activeTip;
 static Scroll tipScroll;
 static float scale = 1;
+// R26: the item Find opened, marked until the next click or page change. task: its ID, if it is one line of the row.
+static struct { string key, task, where; bool scroll = false; D2D1_RECT_F spot{}; } landing;
+namespace finder {
+static bool showing = false;
+static const char* const tip = "Find an agent, task, requirement or idea (Ctrl+F)";
+static void land(const string& key, D2D1_RECT_F row, const Row* r = nullptr, D2D1_RECT_F body = {});
+}
 
 static ID2D1Factory* factory;
 static IDWriteFactory* writer;
 static ID2D1HwndRenderTarget* target;
 static ID2D1SolidColorBrush* brush;
-enum Font { Body, Bold, Small, Title, Mono, Pixel, Code, Big, FontCount };
+enum Font { Body, Bold, Small, Title, Mono, Pixel, Code, Big, NameTag, FontCount };
 static IDWriteTextFormat* fonts[FontCount];
 
 const UINT Bg = 0x0d1018, Panel = 0x141925, Line = 0x272f40, Muted = 0x98a5bb, Text = 0xedf2fc, Accent = 0x79e0c6, Amber = 0xefb978, Red = 0xf3a99d, Raised = 0x1d2636, Quiet = 0x64728a;
@@ -151,9 +165,17 @@ static void followLive() {
     if (!showLive || showManagement) return;
     if (const Session* s = liveSession()) liveGrew |= live.follow(*s);
 }
+static office::SavedFloor& floorOf(const string& app) {
+    const auto [found, first] = floors.try_emplace(appKey(app));
+    if (first) found->second = office::readFloor(floorPath, app);
+    if (!savesFloors) found->second.file.clear();
+    return found->second;
+}
+// The rooms drawn are always the shown app's plan itself. A copy could miss a reread and then be saved over the real floor.
+static const office::Layout& officeLayout() { return floorOf(shownFloor).plan; }
 // Where an agent is, or is walking to.
 static const office::Seat& seatOf(const Agent& a) { return seats[view.workspace][a.id]; }
-static void reseat() { office::seatAgents(seats[view.workspace], office::residents(snapshot, view, officeLayout, idle, nowMs()), officeLayout, view.fresh); }
+static void reseat() { office::seatAgents(seats[view.workspace], office::residents(snapshot, view, officeLayout(), idle, nowMs()), officeLayout(), view.fresh); }
 // The agents whose lounge session is in this room, but for one. Nothing old passes for live.
 static vector<string> sessionIn(int room, const Agent* but = nullptr) {
     vector<string> names;
@@ -162,13 +184,23 @@ static vector<string> sessionIn(int room, const Agent* but = nullptr) {
 }
 static string loungeLine(const Agent& a) {
     const int room = seatOf(a).room;
-    if (!view.fresh || !office::inSession(a)) return officeLayout.roomType(room) == office::RoomType::Lounge ? "In the lounge" : "";
+    if (!view.fresh || !office::inSession(a)) return officeLayout().roomType(room) == office::RoomType::Lounge ? "In the lounge" : "";
     const auto others = sessionIn(room, &a);
     return others.empty() ? "In a lounge session" : "In a lounge session with " + office::joined(others);
+}
+// Every app has its own rooms, so nothing held, half placed or walking on the last floor carries over.
+static void showFloor() {
+    shownFloor = view.workspace;
+    if (GetCapture() == window) ReleaseCapture();  // WM_CAPTURECHANGED lets go of the room or the box.
+    placingOffices = false;
+    markers.clear();
+    hits.clear();
+    floorCells.clear();
 }
 static void rebuild() {
     const string previousFloor = view.workspace;
     view = buildView(snapshot, selectedFloor, nowMs());
+    waits = buildWaitList(snapshot);
     if (selectedFloor.empty() && previousFloor != view.workspace) {
         filters.clear();
         markers.clear();
@@ -179,6 +211,7 @@ static void rebuild() {
     if (selectedFloor.empty() && std::any_of(view.floors.begin(), view.floors.end(),
             [](const Floor& floor) { return floor.path == view.workspace && !floor.active.empty(); }))
         selectedFloor = view.workspace;
+    if (shownFloor != view.workspace) showFloor();
     if (!currentAgent()) selectedAgent = view.agents.empty() ? "" : view.agents[0].id;
     if (showManagement) manage = buildManagement(snapshot, nowMs(), [](int64_t t) { return localTime(t); });
     reseat();
@@ -252,12 +285,6 @@ static bool readChanged(const wstring& path, FILETIME& seen, string& text) {
     CloseHandle(f);
     return true;
 }
-// Office records count only on the board of the app this viewer is in.
-static Board* ownBoard() {
-    std::error_code error;
-    for (auto& p : snapshot.projects) if (std::filesystem::equivalent(wide(p.path), root, error)) return &p.board;
-    return nullptr;
-}
 static void load() {
     FILETIME t = lastWrite;
     string text;
@@ -273,14 +300,67 @@ static void load() {
         lastWrite = t;
         problem.clear();
         officeRecords.clear();
-        if (auto* board = ownBoard()) officeRecords = promotedOffices(snapshot, *board, board->problems);
+        for (auto& p : snapshot.projects) officeRecords[p.path] = promotedOffices(snapshot, p.board, p.path, p.board.problems);
     } catch (const std::exception&) { problem = "The agent snapshot could not be read"; }
 }
+
+// A trusted lounge hook requests a short-lived seat report while it has a draft.
+// No session IDs, titles or messages leave the viewer. Never use a replay floor.
+static string loungeSeats(const View& floor, const office::Layout& plan, int64_t now, const string& nonce) {
+    if (!floor.fresh || paused || !problem.empty() || appKey(floor.workspace)!=appKey(utf8(root))) return {};
+    auto people=office::residents(snapshot,floor,plan,idle,now);
+    auto& assigned=seats[floor.workspace];
+    office::seatAgents(assigned,people,plan,true);
+    string report=std::to_string(now)+"\t"+std::to_string(snapshot.updated)+"\t"+nonce+"\t"+floor.workspace+"\n";
+    for (const auto& a:people) {
+        const auto& seat=assigned.at(a.id);
+        if (!a.rests || a.session || seat.session || plan.roomType(seat.room)!=office::RoomType::Lounge ||
+            seat.index<0 || seat.index>=office::loungeSeats || plan.slotFor(seat.room)<0) continue;
+        auto role=office::roleKey(a.id);
+        std::replace(role.begin(),role.end(),' ','-');
+        if (role.empty() || role.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=string::npos) continue;
+        report+=role+"\t"+std::to_string(seat.room)+"\t"+std::to_string(seat.index)+"\n";
+    }
+    return report;
+}
+static void reportLounge() {
+    if (ownSnapshot) return;
+    const auto now=nowMs();
+    int64_t request=0;
+    string nonce;
+    std::ifstream input((root+L"\\lounge-request.local.txt").c_str());
+    if (!(input>>request>>nonce) || request>now || now-request>10000 || nonce.size()!=32 ||
+        nonce.find_first_not_of("0123456789abcdef")!=string::npos) return;
+    input.close();
+    string report;
+    if (!paused && view.fresh && problem.empty()) {
+        const auto app=utf8(root);
+        const bool shown=appKey(view.workspace)==appKey(app);
+        const auto other=shown?View{}:buildView(snapshot,app,now);
+        const auto& floor=shown?view:other;
+        auto& saved=floorOf(app);
+        if (office::standInNotice(saved).empty()) report=loungeSeats(floor,saved.plan,now,nonce);
+    }
+    const auto file=root+L"\\lounge-seats.local.txt";
+    const auto temp=file+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+    // CREATE_NEW avoids following an existing link or clobbering another writer.
+    auto handle=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (handle==INVALID_HANDLE_VALUE) return;
+    DWORD written=0;
+    bool ok=WriteFile(handle,report.data(),DWORD(report.size()),&written,nullptr) && written==report.size();
+    CloseHandle(handle);
+    if (!ok || !MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING)) DeleteFileW(temp.c_str());
+}
 static void addOffices();
+static void rereadFloors();
+namespace away { static void update(); }
 static void tick() {
     ensureWatcher();
+    rereadFloors();
     if (!paused) { load(); rebuild(); addOffices(); }
     else rebuildStats();
+    reportLounge();
+    away::update();
 }
 
 static void respond(const Session& s) {
@@ -502,7 +582,7 @@ static void shelf(float x, float y) {
     for (int i = 0; i < 6; ++i) px(x + 5 + i*7, y+6, 5, 9, books[i]);
 }
 using office::roomTypeNames;
-static string roomName(int i) { return office::roomName(officeLayout, i, officeRecords); }
+static string roomName(int i) { return office::roomName(officeLayout(), i, officeRecords[shownFloor]); }
 
 static void drawMeetingTable(float x, float y) {
     px(x+45, y+53, 161, 105, 0x4b4359); px(x+52, y+60, 147, 91, 0x55475a);
@@ -549,7 +629,7 @@ static void drawCoffeeTable(float x, float y) {
 // r: where the room is drawn, which is under the mouse while it is dragged.
 static void drawFurniture(int slot, const office::Room& r) {
     const float x = r.x, y = r.y;
-    const auto type = officeLayout.roomType(officeLayout.roomAt(slot));
+    const auto type = officeLayout().roomType(officeLayout().roomAt(slot));
     D2D1::Matrix3x2F upright;
     target->GetTransform(&upright);
     auto mirror = [&](bool on) { target->SetTransform(on ? D2D1::Matrix3x2F(1, 0, 0, -1, 0, 2*y + office::flipLine) * upright : upright); };
@@ -557,14 +637,23 @@ static void drawFurniture(int slot, const office::Room& r) {
         px(x+46, y+42, 150, 140, 0x8a6650); px(x+50, y+46, 142, 132, 0xb58b66); px(x+53, y+49, 136, 126, 0x6f4f45);
         px(x+62, y+58, 118, 108, 0x8a6650); px(x+64, y+60, 114, 104, 0x63473f);
     }
-    mirror(!officeLayout.opensDown(slot));
-    if (officeLayout.roomAt(slot) == 0) px(x+27, y+48, 126, 98, 0x3b4c63);
-    if (type == office::RoomType::Office) { px(x+47, y+54, 147, 102, 0x3e5669); px(x+51, y+58, 139, 94, 0x4a6275); }
-    for (const auto& item : office::roomItems(officeLayout, slot)) {
+    mirror(!officeLayout().opensDown(slot));
+    if (officeLayout().roomAt(slot) == 0) px(x+27, y+48, 126, 98, 0x3b4c63);
+    if (type == office::RoomType::Office) px(x+104, y+45, 34, 117, 0x3e5669);
+    for (const auto& item : office::roomItems(officeLayout(), slot)) {
         mirror(item.flipped);
         const float ix = x + item.x, iy = y + item.y;
         switch (item.piece) {
             case office::Piece::Desk: desk(ix, iy, item.color); break;
+            case office::Piece::CompactDesk: {
+                D2D1::Matrix3x2F roomTransform;
+                target->GetTransform(&roomTransform);
+                const float k = office::compactDeskScale;
+                target->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
+                                     D2D1::Matrix3x2F::Translation(ix, iy) * roomTransform);
+                desk(0, 0, item.color);
+                break;
+            }
             case office::Piece::Shelf: shelf(ix, iy); break;
             case office::Piece::OrgChart: orgChart(ix, iy); break;
             case office::Piece::WallTv: wallTv(ix, iy); break;
@@ -588,12 +677,12 @@ static int floorSlotAt(float x, float y) {
 
 static const office::FloorPalette& floorPalette() {
     static_assert(office::paletteNames.size() == office::paletteCount);
-    return office::palettes[officeLayout.palette];
+    return office::palettes[officeLayout().palette];
 }
 
 static UINT wallColor(int id) {
     const auto& palette = floorPalette();
-    return id < office::roleRooms ? palette.roleWalls[id] : palette.customWalls[int(officeLayout.roomType(id))];
+    return id < office::roleRooms ? palette.roleWalls[id] : palette.customWalls[int(officeLayout().roomType(id))];
 }
 
 // A name in a 22 unit high bar, as big on screen as it has always been, within reason.
@@ -610,34 +699,33 @@ static void sign(const string& s, float x, float y, float w, UINT c) {
 
 static void drawRoom(int slot, const office::Room& r) {
     const auto& palette = floorPalette();
-    const int id = officeLayout.roomAt(slot);
+    const int id = officeLayout().roomAt(slot);
     const UINT wall = wallColor(id);
     tiles(r.x+5, r.y+5, r.w-10, r.h-10, palette.room, palette.roomChecker, {r.x+5, r.y+5});
     px(r.x, r.y, r.w, 6, wall); px(r.x, r.y, 6, r.h, wall); px(r.x+r.w-6, r.y, 6, r.h, wall); px(r.x, r.y+r.h-6, r.w, 6, wall);
     px(r.x+6, r.y+6, r.w-12, 4, palette.trim);
-    const float door = officeLayout.opensDown(slot) ? r.y + r.h - 6 : r.y, left = r.x + (r.w - office::hallWidth) / 2;
+    const float door = officeLayout().opensDown(slot) ? r.y + r.h - 6 : r.y, left = r.x + (r.w - office::hallWidth) / 2;
     px(left, door, office::hallWidth, 6, palette.doorway); px(left, door+2, office::hallWidth, 2, palette.threshold);
     px(r.x+13, r.y+15, r.w-26, 22, palette.label); px(r.x+13, r.y+15, 3, 22, wall);
     const float w = r.w - 40 - (id >= office::roleRooms ? std::clamp(28.f, 15 / floorScale, 24 / floorScale) : id == office::meetingRoom ? 48 : 0);  // Up to the menu or the wall TV.
     const auto session = sessionIn(id);
     const auto letters = size_t(w / (.5498f * signSize()));
-    auto name = roomName(id);
-    if (name.size() > letters && name.ends_with("'S OFFICE")) name.resize(name.size() - 9);
+    const auto name = office::floorSign(officeLayout(), id, officeRecords[shownFloor]);
     sign(session.empty() ? name : office::sessionSign(session, letters), r.x+22, r.y+15, w, 0xdce6f2);
     drawFurniture(slot, r);
 }
 
 static void drawOffice(int pointedSlot) {
     const auto& palette = floorPalette();
-    const auto lit = officeLayout.lit();
-    auto halls = [&](auto draw) { for (int slot = 0; slot < officeLayout.slotCount(); ++slot) if (lit[slot]) draw(officeLayout.hall(slot)); };
+    const auto lit = officeLayout().lit();
+    auto halls = [&](auto draw) { for (int slot = 0; slot < officeLayout().slotCount(); ++slot) if (lit[slot]) draw(officeLayout().hall(slot)); };
     for (const auto& [edge, color] : {std::pair{10, palette.emptyOutline}, {8, palette.outerWall}})
         halls([&](const office::Room& h) { px(h.x - edge, h.y - edge, h.w + edge*2, h.h + edge*2, color); });
     halls([&](const office::Room& h) { tiles(h.x, h.y, h.w, h.h, palette.hall, palette.hallChecker, {0, 0}); });
-    for (const auto& p : officeLayout.hallPlants()) plant(p.x, p.y);
-    for (int slot = 0; slot < officeLayout.slotCount(); ++slot) {
-        const auto r = officeLayout.room(slot);
-        const int i = officeLayout.roomAt(slot);
+    for (const auto& p : officeLayout().hallPlants()) plant(p.x, p.y);
+    for (int slot = 0; slot < officeLayout().slotCount(); ++slot) {
+        const auto r = officeLayout().room(slot);
+        const int i = officeLayout().roomAt(slot);
         const bool targetSlot = draggingRoom && slot == pointedSlot && slot != draggedSlot;
         const auto bounds = box(r.x, r.y, r.w, r.h);
         if (i < 0 || (draggingRoom && slot == draggedSlot)) {
@@ -646,26 +734,26 @@ static void drawOffice(int pointedSlot) {
                                              ink(targetSlot ? Accent : Muted), targetSlot ? 4.f : 2.f);
             else if (lit[slot]) target->DrawRoundedRectangle(D2D1::RoundedRect(bounds, 8, 8), ink(palette.emptyOutline), std::max(1.f, 1 / (floorScale * scale)));
             const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-            if (i < 0 && officeLayout.count < office::maxRooms && (lit[slot] || slot == pointedSlot)) {
+            if (i < 0 && officeLayout().count < office::maxRooms && (lit[slot] || slot == pointedSlot)) {
                 const float arm = std::max(4.f, 1.5f / (floorScale * scale));
                 px(cx - 15, cy - arm/2, 30, arm, Accent);
                 px(cx - arm/2, cy - 15, arm, 30, Accent);
             }
             continue;
         }
-        const float mat = officeLayout.opensDown(slot) ? r.y + r.h + 3 : r.y - 11;
+        const float mat = officeLayout().opensDown(slot) ? r.y + r.h + 3 : r.y - 11;
         px(r.x + r.w/2 - 20, mat, 40, 8, palette.doormat); px(r.x + r.w/2 - 18, mat + 2, 36, 4, wallColor(i));
         drawRoom(slot, r);
         if (targetSlot)
             target->DrawRoundedRectangle(D2D1::RoundedRect(bounds, 6, 6), ink(Accent), 4);
     }
-    const auto name = officeLayout.mainHall();
+    const auto name = officeLayout().mainHall();
     sign("MAIN HALL", name.x, name.y - 11, 100, palette.hallText);
 }
 
 static string tipFor(const Agent& a) {
     string s = a.title + (a.person.empty() ? "" : " " + a.person) + " · " + a.status;
-    const int office = a.git ? -1 : officeLayout.officeFor(view.workspace, a.id);
+    const int office = a.git ? -1 : officeLayout().officeFor(view.workspace, a.id);
     if (office >= 0) s += "\nOffice · " + roomName(office);
     if (const auto line = loungeLine(a); !line.empty()) s += "\n" + line;
     if (!a.git && a.members.size() > 1)
@@ -689,9 +777,9 @@ static D2D1_RECT_F drawFloorBadge(const Agent& a, float x, float y, float k, boo
 }
 
 static bool drawHeldRoom() {
-    const int id = officeLayout.roomAt(draggedSlot);
+    const int id = officeLayout().roomAt(draggedSlot);
     if (id < 0) return false;
-    const auto room = officeLayout.room(draggedSlot);
+    const auto room = officeLayout().room(draggedSlot);
     const float progress = std::min(1.f, float(GetTickCount64() - roomLiftStarted) / 190.f);
     const float lift = progress < .4f ? progress / .4f : 1.f - (progress - .4f) * .95f;
     const float k = dragScale * (1.f + .075f * lift);
@@ -705,28 +793,35 @@ static bool drawHeldRoom() {
     target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     outline(box(x, y, room.w*k, room.h*k), Accent, 4);
     for (const auto& a : view.agents) if (seatOf(a).room == id) {
-        const Point p = office::seatPoint(officeLayout, id, seatOf(a).index);
+        const Point p = office::seatPoint(officeLayout(), id, seatOf(a).index);
         drawFloorBadge(a, x + (p.x - room.x)*k, y + (p.y - room.y)*k, k, false);
     }
     return progress < 1.f;
 }
 
+static float tagWidth(const string& s) {
+    static std::map<string, float> known;  // Kept, because a walk repaints 60 times a second.
+    const auto [at, first] = known.try_emplace(s);
+    if (first) at->second = measure(s, NameTag).width;
+    return at->second;
+}
+
 static bool drawMap(D2D1_RECT_F r) {
     const float w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0) return false;
-    const float k = officeLayout.zoom(w, h), mapHeight = officeLayout.height();
-    const float ox = r.left + (w - officeLayout.width()*k) / 2, oy = r.top + (h - mapHeight*k) / 2;
+    const float k = officeLayout().zoom(w, h), mapHeight = officeLayout().height();
+    const float ox = r.left + (w - officeLayout().width()*k) / 2, oy = r.top + (h - mapHeight*k) / 2;
     floorOrigin = {ox, oy};
     floorScale = k;
-    const int heldRoom = draggingRoom ? officeLayout.roomAt(draggedSlot) : -1;
-    for (int slot = 0; slot < officeLayout.slotCount(); ++slot) {
-        const auto cell = officeLayout.room(slot);
+    const int heldRoom = draggingRoom ? officeLayout().roomAt(draggedSlot) : -1;
+    for (int slot = 0; slot < officeLayout().slotCount(); ++slot) {
+        const auto cell = officeLayout().room(slot);
         auto bounds = box(ox + cell.x*k, oy + cell.y*k, cell.w*k, cell.h*k);
         bounds.top = std::max(bounds.top, r.top);
         bounds.bottom = std::min(bounds.bottom, r.bottom);
         if (bounds.bottom <= bounds.top) continue;
         floorCells.emplace_back(slot, bounds);
-        if (!placingOffices && officeLayout.roomAt(slot) < 0 && officeLayout.count < office::maxRooms)
+        if (!placingOffices && officeLayout().roomAt(slot) < 0 && officeLayout().count < office::maxRooms)
             hit(bounds, [slot] { addRoom(slot); }, "Add a room in this cell");
     }
     beginScroll(floorScroll, r);
@@ -740,17 +835,17 @@ static bool drawMap(D2D1_RECT_F r) {
     if (!placingOffices && !draggingRoom) {
         const int64_t at = nowMs();
         for (int id : {4, 0}) {
-            const int slot = officeLayout.slotFor(id);
+            const int slot = officeLayout().slotFor(id);
             if (slot < 0) continue;
-            const auto room = officeLayout.room(slot);
+            const auto room = officeLayout().room(slot);
             if (id == 4) hit(box(ox + (room.x+176)*k, oy + (room.y+12)*k, 64*k, 37*k), [] { showBoard = true; showOrg = false; boardTab = 0; rebuild(); },
                              tvTipText(tvCounts(snapshot, at), snapshot), &r);
             else hit(box(ox + (room.x+168)*k, oy + (room.y+11)*k, 58*k, 40*k), [] { showOrg = true; showBoard = false; rebuild(); },
                      orgTipText(buildOrgChart(snapshot, at)), &r);
         }
         for (int id = office::roleRooms; id < office::maxRooms; ++id) {
-            if (officeLayout.roomType(id) != office::RoomType::Lounge) continue;
-            const auto room = officeLayout.room(officeLayout.slotFor(id));
+            if (officeLayout().roomType(id) != office::RoomType::Lounge) continue;
+            const auto room = officeLayout().room(officeLayout().slotFor(id));
             const auto session = sessionIn(id);
             const auto others = std::count_if(view.agents.begin(), view.agents.end(), [&](const Agent& a) {
                 return seatOf(a).room == id && a.working.empty() && (session.empty() || !office::inSession(a));
@@ -769,7 +864,7 @@ static bool drawMap(D2D1_RECT_F r) {
         bool hasOutline = false;
         D2D1_RECT_F selection{};
         for (const auto& [slot, bounds] : floorCells) {
-            if (first < 0 || last < 0 || !officeLayout.inBox(slot, first, last)) continue;
+            if (first < 0 || last < 0 || !officeLayout().inBox(slot, first, last)) continue;
             if (!hasOutline) selection = bounds;
             else {
                 selection.left = std::min(selection.left, bounds.left);
@@ -778,7 +873,7 @@ static bool drawMap(D2D1_RECT_F r) {
                 selection.bottom = std::max(selection.bottom, bounds.bottom);
             }
             hasOutline = true;
-            if (officeLayout.roomAt(slot) < 0) {
+            if (officeLayout().roomAt(slot) < 0) {
                 target->FillRectangle(bounds, ink(Accent, .18f));
                 outline(bounds, Accent, 5);
             }
@@ -787,8 +882,8 @@ static bool drawMap(D2D1_RECT_F r) {
     }
 
     if (!placingOffices && !draggingRoom) for (const auto& [slot, bounds] : floorCells) {
-        if (!officeLayout.canDeleteRoom(slot)) continue;
-        const auto cell = officeLayout.room(slot);
+        if (!officeLayout().canDeleteRoom(slot)) continue;
+        const auto cell = officeLayout().room(slot);
         const float size = std::clamp(28.f * k, 15.f, 24.f);
         const auto menu = box(bounds.right - 14*k - size, oy + (cell.y + 26)*k - size/2, size, size);
         if (menu.bottom <= bounds.top || menu.top >= bounds.bottom) continue;
@@ -798,20 +893,60 @@ static bool drawMap(D2D1_RECT_F r) {
         hit(menu, [slot, menu] { roomOptions(slot, menu.left, menu.bottom); }, "Room options", &bounds);
     }
 
-    bool moving = false;
     static ULONGLONG walked = 0;
     const auto now = GetTickCount64();
     const float distance = .28f * float(std::min<ULONGLONG>(50, now - walked));
     walked = now;
+    auto badge = [&](const Agent& a) {
+        const Point p = markers.at(a.id).position;
+        const auto m = drawFloorBadge(a, ox + p.x*k, oy + p.y*k, k, true);
+        hit(m, [id = a.id] { pickAgent(id); }, tipFor(a), &r);
+    };
+    vector<const Agent*> walking;
+    std::map<int, std::map<int, const Agent*>> seated;  // By room and seat, walking there or not.
     for (auto& a : view.agents) {
         const auto& seat = seatOf(a);
         if (seat.room == heldRoom) continue;
-        const Point goal = office::seatPoint(officeLayout, seat.room, seat.index);
+        const Point goal = office::seatPoint(officeLayout(), seat.room, seat.index);
         auto& walk = markers.try_emplace(a.id, office::Walker{goal, goal}).first->second;
-        moving |= advanceWalker(walk, officeLayout, officeLayout.slotFor(seat.room), goal, distance);
-        const Point p = walk.position;
-        if (a.id == selectedAgent && walk.next < walk.path.size()) {
-            Point corner = p;
+        seated[seat.room][seat.index] = &a;
+        if (advanceWalker(walk, officeLayout(), officeLayout().slotFor(seat.room), goal, distance)) walking.push_back(&a);
+        else badge(a);
+    }
+
+    // The selected agent's bigger label. Its place is needed first, because the tags under it are hidden.
+    string label;
+    D2D1_RECT_F labelBox{};
+    if (const auto* a = currentAgent(); a && seatOf(*a).room != heldRoom && markers.count(a->id)) {
+        const Point& p = markers.at(a->id).position;
+        label = a->git ? "Git check" : a->name;
+        float w = std::min({160.f, r.right - r.left, measure(label, Bold).width + 20});
+        float x = std::clamp(ox + p.x * k - w / 2, r.left, r.right - w);
+        float y = std::max(r.top, oy + p.y * k - 43);
+        const auto& walk = markers.at(a->id);
+        const bool onSign = walk.next >= walk.path.size() && y < oy + (officeLayout().room(officeLayout().slotFor(seatOf(*a).room)).y + 37) * k;
+        if (onSign || oy + p.y*k < r.top || oy + p.y*k > r.bottom || w <= 6) label.clear();
+        labelBox = box(x, y, w, 21);
+    }
+
+    // Name tags go over the seated badges and under the walking ones. They take no clicks.
+    for (const auto& [room, agents] : seated) {
+        vector<office::Sitter> sitters;
+        for (const auto& [index, a] : agents) sitters.push_back({markers.at(a->id).goal, office::tagName(*a)});
+        const auto tags = office::placeTags(officeLayout(), officeLayout().slotFor(room), sitters, k, tagWidth);
+        auto tag = tags.begin();
+        for (const auto& [index, a] : agents) {
+            const auto& [b, name] = *tag++;
+            const bool hidden = !label.empty() && (a->id == selectedAgent || office::overlap(b, {labelBox.left - ox, labelBox.top - oy, labelBox.right - ox, labelBox.bottom - oy}));
+            if (name.empty() || hidden || std::count(walking.begin(), walking.end(), a)) continue;
+            fill(box(ox + b.l, oy + b.t, b.r - b.l, b.b - b.t), Bg, 2);
+            text(name, ox + b.l + office::tagPad, oy + b.t, b.r - b.l - 2*office::tagPad, NameTag);
+        }
+    }
+    for (const auto* a : walking) {
+        const auto& walk = markers.at(a->id);
+        if (a->id == selectedAgent) {
+            Point corner = walk.position;
             for (size_t i = walk.next; i < walk.path.size(); ++i) {
                 const Point next = walk.path[i];
                 target->DrawLine({ox + corner.x*k, oy + corner.y*k}, {ox + next.x*k, oy + next.y*k},
@@ -820,24 +955,14 @@ static bool drawMap(D2D1_RECT_F r) {
             }
             dot(ox + walk.goal.x*k, oy + walk.goal.y*k, 2.5f, Accent);
         }
-        const auto m = drawFloorBadge(a, ox + p.x*k, oy + p.y*k, k, true);
-        hit(m, [id = a.id] { pickAgent(id); }, tipFor(a), &r);
+        badge(*a);
     }
-    if (const auto* a = currentAgent(); a && seatOf(*a).room != heldRoom && markers.count(a->id)) {
-        const Point& p = markers.at(a->id).position;
-        const string label = a->git ? "Git check" : a->name;
-        float w = std::min({160.f, r.right - r.left, measure(label, Bold).width + 20});
-        float x = std::clamp(ox + p.x * k - w / 2, r.left, r.right - w);
-        float y = std::max(r.top, oy + p.y * k - 43);
-        const auto& walk = markers.at(a->id);
-        const bool onSign = walk.next >= walk.path.size() && y < oy + (officeLayout.room(officeLayout.slotFor(seatOf(*a).room)).y + 37) * k;
-        if (!onSign && oy + p.y*k >= r.top && oy + p.y*k <= r.bottom && w > 6) {
-            fill(box(x, y, w, 21), Bg, 5);
-            text(label, x + 3, y + 2, w - 6, Bold, Text, false, true);
-        }
+    if (!label.empty()) {
+        fill(labelBox, Bg, 5);
+        text(label, labelBox.left + 3, labelBox.top + 2, labelBox.right - labelBox.left - 6, Bold, Text, false, true);
     }
     endScroll(floorScroll, 0);  // The floor always fits.
-    return moving;
+    return !walking.empty();
 }
 
 // What the selected agent is doing, newest first.
@@ -899,19 +1024,8 @@ static void drawLive(D2D1_RECT_F r) {
     endScroll(liveScroll, total);
 }
 
-static bool writeFloor(const office::Layout& floor) {
-    if (floorPath.empty()) return true;
-    const auto temp = floorPath + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    std::ofstream out{std::filesystem::path(temp)};
-    out << floor;
-    out.close();
-    if (out.good() && MoveFileExW(temp.c_str(), floorPath.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-    DeleteFileW(temp.c_str());
-    return false;
-}
-
-static void useFloor(const office::Layout& next) {
-    officeLayout = next;
+// After the shown plan has changed.
+static void useFloor() {
     for (auto& [id, walk] : markers) walk.goal = {-1, -1};  // Look for a new way.
     hits.clear();  // They know cells by number, and growing changes the numbers.
     floorCells.clear();
@@ -920,51 +1034,70 @@ static void useFloor(const office::Layout& next) {
 }
 
 static bool saveOfficeLayout(const office::Layout& next) {
-    if (floorUnread) CopyFileW(floorPath.c_str(), (floorPath + L".bak").c_str(), FALSE);  // The floor that could not be read.
-    if (!writeFloor(next)) {
-        MessageBoxW(window, L"The floor plan could not be saved. Try again.", L"Floor plan", MB_OK | MB_ICONWARNING);
+    auto& floor = floorOf(shownFloor);
+    const auto saving = office::saveFloor(floor, next, true);
+    if (saving != office::Saving::Saved) {
+        if (saving == office::Saving::Reread) { markers.clear(); useFloor(); }
+        MessageBoxW(window, saving == office::Saving::Reread ? L"Your saved floor can be read again, so it is back. The change you just made to the stand-in rooms was not kept."
+            : floor.inUse ? L"Your saved floor is in use by another program, so this change was not saved. The app keeps trying to read it."
+            : L"The floor plan could not be saved. Try again.", L"Floor plan", MB_OK | MB_ICONWARNING);
         return false;
     }
-    floorUnread = false;
-    useFloor(next);
+    useFloor();
     return true;
 }
 
-// Builds the offices the Project Manager has recorded, but not while a cell is held or a menu is open. Never with a message box.
+// Brings back a saved floor as soon as it can be read, but not while a cell is held or a menu is open.
+static void rereadFloors() {
+    if (draggedSlot >= 0 || boxStart >= 0 || menuOpen) return;
+    for (auto& [app, floor] : floors)
+        if (office::rereadFloor(floor) && app == appKey(shownFloor)) { markers.clear(); useFloor(); }
+}
+
+// Builds the offices the Project Manager has recorded, each on its own app's floor, but not while a cell is held or a menu is open. Never with a message box.
 static void addOffices() {
-    if ((ownSnapshot && floorPath.empty()) || draggedSlot >= 0 || boxStart >= 0 || menuOpen) return;
-    auto next = officeLayout;
-    const auto placed = office::placeOffices(next, officeRecords);
-    const bool changed = std::find(placed.begin(), placed.end(), office::Placing::Changed) != placed.end();
-    const bool saved = changed && !floorUnread && writeFloor(next);  // Never over a floor that couldn't be read.
+    if (!savesFloors || draggedSlot >= 0 || boxStart >= 0 || menuOpen) return;
     officeWaiting.clear();
-    for (size_t i = 0; i < placed.size(); ++i) {
-        const auto& r = officeRecords[i];
-        if (placed[i] == office::Placing::FloorFull) officeWaiting[{r.workspace, r.agent}] = "Office waiting · the floor is full";
-        if (placed[i] == office::Placing::Changed && !saved) officeWaiting[{r.workspace, r.agent}] = "Office waiting · could not save the floor";
-        auto* board = placed[i] == office::Placing::NoSuchRoom ? ownBoard() : nullptr;
-        if (!board) continue;
-        const auto missing = "office for " + r.name + ", because no room is called " + r.beside;
-        if (std::find(board->problems.begin(), board->problems.end(), missing) == board->problems.end()) board->problems.push_back(missing);
+    for (auto& project : snapshot.projects) {
+        const auto& records = officeRecords[project.path];
+        if (records.empty()) continue;
+        auto& floor = floorOf(project.path);
+        auto next = floor.plan;
+        const auto placed = office::placeOffices(next, records);
+        const bool changed = std::find(placed.begin(), placed.end(), office::Placing::Changed) != placed.end();
+        const auto old = floor.plan.room(floor.plan.slotFor(0));
+        const auto saving = changed ? office::saveFloor(floor, next, false) : office::Saving::Failed;
+        const bool saved = saving == office::Saving::Saved;
+        for (size_t i = 0; i < placed.size(); ++i) {
+            const auto& r = records[i];
+            if (placed[i] == office::Placing::FloorFull) officeWaiting[{r.workspace, r.agent}] = "Office waiting · the floor is full";
+            if (placed[i] == office::Placing::Changed && !saved) officeWaiting[{r.workspace, r.agent}] = "Office waiting · could not save the floor";
+            if (placed[i] != office::Placing::NoSuchRoom) continue;
+            auto& problems = project.board.problems;
+            const auto missing = "office for " + r.name + ", because no room is called " + r.beside;
+            if (std::find(problems.begin(), problems.end(), missing) == problems.end()) problems.push_back(missing);
+        }
+        if (saving == office::Saving::Failed || project.path != shownFloor) continue;
+        if (!saved) markers.clear();  // The saved floor is back instead. The next tick builds on it.
+        const auto now = floor.plan.room(floor.plan.slotFor(0));
+        for (auto& [id, walk] : markers) { walk.position.x += now.x - old.x; walk.position.y += now.y - old.y; }
+        useFloor();
     }
-    if (!saved) return;
-    const auto before = officeLayout.room(officeLayout.slotFor(0)), after = next.room(next.slotFor(0));
-    for (auto& [id, walk] : markers) { walk.position.x += after.x - before.x; walk.position.y += after.y - before.y; }
-    useFloor(next);
 }
 
 static int popUp(HMENU menu, float x, float y) {
     POINT anchor{LONG(x * scale), LONG(y * scale)};
     ClientToScreen(window, &anchor);
+    const string floor = shownFloor;
     menuOpen = true;
     const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.x, anchor.y, 0, window, nullptr);
     menuOpen = false;
     DestroyMenu(menu);
-    return choice;
+    return floor == shownFloor ? choice : 0;  // The menu was about a room on that floor.
 }
 
 static void addRoom(int slot) {
-    auto next = officeLayout;
+    auto next = officeLayout();
     if (!next.addRoom(slot)) {
         const wchar_t* reason = next.count >= office::maxRooms ? L"The floor plan can hold up to 30 rooms."
             : L"There are no open cells in this grid. Choose a larger grid in Grid setup.";
@@ -975,20 +1108,20 @@ static void addRoom(int slot) {
 }
 
 static void roomOptions(int slot, float x, float y) {
-    if (!officeLayout.canDeleteRoom(slot)) return;
-    const int id = officeLayout.roomAt(slot);
+    if (!officeLayout().canDeleteRoom(slot)) return;
+    const int id = officeLayout().roomAt(slot);
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     constexpr int deleteRoomCommand = 100;
     for (int i = 0; i < int(std::size(roomTypeNames)); ++i) {
         const auto label = wide(roomTypeNames[i]);
-        AppendMenuW(menu, MF_STRING | (i == int(officeLayout.roomType(id)) ? MF_CHECKED : 0),
+        AppendMenuW(menu, MF_STRING | (i == int(officeLayout().roomType(id)) ? MF_CHECKED : 0),
                     i + 1, label.c_str());
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, deleteRoomCommand, L"Delete room");
     const int choice = popUp(menu, x, y);
-    auto next = officeLayout;
+    auto next = officeLayout();
     if (choice == deleteRoomCommand) {
         if (next.deleteRoom(next.slotFor(id))) saveOfficeLayout(next);
     } else if (choice && next.setRoomType(id, static_cast<office::RoomType>(choice - 1))) {
@@ -1000,12 +1133,12 @@ static void chooseOffice(const string& agent, float x, float y) {
     const string workspace = view.workspace;
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    const int assigned = officeLayout.officeFor(workspace, agent);
+    const int assigned = officeLayout().officeFor(workspace, agent);
     constexpr int automatic = office::maxRooms + 1;
     AppendMenuW(menu, MF_STRING | (assigned < 0 ? MF_CHECKED : 0), automatic, L"Automatic");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    for (int slot = 0; slot < officeLayout.slotCount(); ++slot) {
-        const int room = officeLayout.roomAt(slot);
+    for (int slot = 0; slot < officeLayout().slotCount(); ++slot) {
+        const int room = officeLayout().roomAt(slot);
         if (room < 0) continue;
         const auto name = wide(roomName(room));
         AppendMenuW(menu, MF_STRING | (assigned == room ? MF_CHECKED : 0), room + 1, name.c_str());
@@ -1013,7 +1146,7 @@ static void chooseOffice(const string& agent, float x, float y) {
     const int choice = popUp(menu, x, y);
     if (!choice) return;
     const int room = choice == automatic ? -1 : choice - 1;
-    auto next = officeLayout;
+    auto next = officeLayout();
     if (!next.assignOffice(workspace, agent, room)) return;
     if (room >= office::roleRooms && next.roomType(room) == office::RoomType::Unassigned)
         next.setRoomType(room, office::RoomType::Office);
@@ -1032,14 +1165,14 @@ static void chooseGrid(float x, float y) {
         const auto [cols, rows] = grids[i];
         const auto label = std::to_wstring(cols) + L" × " + std::to_wstring(rows);
         UINT flags = MF_STRING;
-        if (cols * rows < officeLayout.count) flags |= MF_GRAYED;
-        if (cols == officeLayout.columns && rows == officeLayout.slotCount() / cols) flags |= MF_CHECKED;
+        if (cols * rows < officeLayout().count) flags |= MF_GRAYED;
+        if (cols == officeLayout().columns && rows == officeLayout().slotCount() / cols) flags |= MF_CHECKED;
         AppendMenuW(menu, flags, i + 1, label.c_str());
     }
     if (HMENU palettes = CreatePopupMenu()) {
         for (int i = 0; i < int(office::paletteNames.size()); ++i) {
             const auto name = wide(office::paletteNames[i]);
-            AppendMenuW(palettes, MF_STRING | (i == officeLayout.palette ? MF_CHECKED : 0),
+            AppendMenuW(palettes, MF_STRING | (i == officeLayout().palette ? MF_CHECKED : 0),
                         paletteCommand + i, name.c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1047,10 +1180,10 @@ static void chooseGrid(float x, float y) {
     }
     int choice = popUp(menu, x, y);
     if (!choice) return;
-    auto next = officeLayout;
+    auto next = officeLayout();
     if (choice >= paletteCommand && choice < paletteCommand + office::paletteCount) {
         next.palette = choice - paletteCommand;
-        if (next.palette != officeLayout.palette) saveOfficeLayout(next);
+        if (next.palette != officeLayout().palette) saveOfficeLayout(next);
     } else if (choice > 0 && choice <= int(std::size(grids)) &&
                next.setGrid(grids[choice - 1][0], grids[choice - 1][1]) && saveOfficeLayout(next)) {
         markers.clear();
@@ -1064,18 +1197,18 @@ static bool drawFloor(D2D1_RECT_F r) {
     x += button("Floor plan", x, r.top + 9, [] { setLive(false); }, !showLive) + 6;
     x += button("Live work", x, r.top + 9, [] { setLive(true); }, showLive) + 6;
     if (!showLive) {
-        const auto label = "Grid setup · " + std::to_string(officeLayout.columns) + " × " +
-                           std::to_string(officeLayout.slotCount() / officeLayout.columns);
+        const auto label = "Grid setup · " + std::to_string(officeLayout().columns) + " × " +
+                           std::to_string(officeLayout().slotCount() / officeLayout().columns);
         x += button(label, x, r.top + 9, [x, y = r.top + 35] { chooseGrid(x, y); }) + 6;
         button(placingOffices ? "Cancel placing" : "Place offices", x, r.top + 9, [] {
             placingOffices = !placingOffices;
             redraw();
         }, placingOffices);
     }
-    if (!showLive && placingOffices)
-        text("Drag a box to place offices in empty cells. Press Esc to cancel.", r.left + 12, r.top + 39,
-             r.right - r.left - 24, Small, Muted);
-    auto body = D2D1::RectF(r.left + 6, r.top + (!showLive && placingOffices ? 59 : 43), r.right - 6, r.bottom - 6);
+    const string standIn = showLive ? "" : office::standInNotice(floorOf(shownFloor));
+    const string hint = !standIn.empty() || showLive || !placingOffices ? standIn : "Drag a box to place offices in empty cells. Press Esc to cancel.";
+    if (!hint.empty()) text(hint, r.left + 12, r.top + 39, r.right - r.left - 24, Small, standIn.empty() ? Muted : Amber);
+    auto body = D2D1::RectF(r.left + 6, r.top + (hint.empty() ? 43 : 59), r.right - 6, r.bottom - 6);
     if (!showLive) return drawMap(body);
     drawLive(body);
     return false;
@@ -1100,8 +1233,10 @@ static void drawAgents(D2D1_RECT_F r) {
             drawBadgeTile(type, badgeSettings.saved(type), box(row.left + 7, y + 8, 25, 25), a.status);
         text(a.name, row.left + 45, y + 4, w - 150, Bold);
         text(a.working.size() > 1 ? a.status + " · " + std::to_string(a.working.size()) + " sessions" : a.status, row.left + 45, y + 22, w - 150, Small, Muted);
-        text(ago(a.time), row.right - 82, y + 13, 64, Small, Muted, false, true);
+        const string key = "agent/" + view.workspace + "/" + a.id;
+        text(ago(a.time), row.right - 82, y + (landing.key == key ? 4 : 13), 64, Small, Muted, false, true);  // Room for the word Found.
         dot(row.right - 10, y + 21, 3.5f, stateColor(a.status));
+        finder::land(key, row);
         hit(row, [id = a.id] { pickAgent(id); }, "", &area);
         y += 44;
     }
@@ -1161,7 +1296,7 @@ static void refreshCodexSkills() {
                                               codexSkillWorkspace / ".codex" / "skills"};
     if (!home.empty()) directories.push_back(home / ".agents" / "skills");
     if (!codexHome.empty()) directories.push_back(codexHome / "skills");
-    codexSkills = studio::loadCodexSkills(directories);
+    codexSkills = studio::loadCodexSkills(directories, true);
     std::set<string> names;
     for (const auto& skill : codexSkills) names.insert(skill.name);
     for (const auto& session : snapshot.sessions) {
@@ -1169,7 +1304,7 @@ static void refreshCodexSkills() {
         for (const auto& file : session.skillFiles) {
             const auto path = std::filesystem::path(wide(file));
             if (!path.is_absolute() || path.filename() != "SKILL.md") continue;
-            auto skill = studio::readCodexSkill(path);
+            auto skill = studio::realSkill(studio::readCodexSkill(path));
             if (!skill.name.empty() && !skill.description.empty() && names.insert(skill.name).second)
                 codexSkills.push_back(std::move(skill));
         }
@@ -1470,8 +1605,8 @@ static void drawDetails(D2D1_RECT_F r) {
         add("Compared with the last fetched reference.", Small, Muted, 0);
     } else {
         add(a->name, Title, Text, 2);
-        add(a->status + " · " + localTime(a->time), Small, Muted, 12);
-        if (const int office = officeLayout.officeFor(view.workspace, a->id); office >= 0)
+        add((paused ? "Updates paused" : a->status) + " · " + localTime(a->time), Small, Muted, 12);
+        if (const int office = officeLayout().officeFor(view.workspace, a->id); office >= 0)
             add("Office · " + roomName(office), Small, Accent, 10);
         if (const auto line = loungeLine(*a); !line.empty()) add(line, Small, Accent, 10);
         if (const auto waiting = officeWaiting.find({view.workspace, a->id}); waiting != officeWaiting.end())
@@ -1493,14 +1628,21 @@ static void drawDetails(D2D1_RECT_F r) {
             y += 6;
         }
         add("Current work", Bold, Text, 4);
+        const auto asOf = !paused && view.fresh && problem.empty() && snapshot.updated <= nowMs() ? snapshot.updated : 0;
         auto sessions = a->working;
         for (auto* s : a->requests)
             if (std::find(sessions.begin(), sessions.end(), s) == sessions.end()) sessions.push_back(s);
+        // A quiet reply remains visible alongside a busy one without changing the agent's activity status.
+        for (auto* s : a->members)
+            if (s->active && snapshot.updated - s->time < 15 * 60000 &&
+                std::find(sessions.begin(), sessions.end(), s) == sessions.end()) sessions.push_back(s);
         if (sessions.empty() && !a->members.empty()) sessions.push_back(a->members.front());
         for (auto* s : sessions) {
             add(s->label(), Small, Accent, 2);
             bool working = std::find(a->working.begin(), a->working.end(), s) != a->working.end();
-            add(s->statusText(view.fresh, working), Small, Muted, 3);
+            add(paused ? "Updates paused." : s->statusText(view.fresh, working), Small, Muted, 3);
+            if (const auto line = s->replyText(asOf); !line.empty())
+                add(line, Small, line.starts_with("On this reply") ? Text : Muted, 3);
             add(s->task, Body, Text, 3);
             if (s->codex()) add(taskSkills(*s), Small, s->skills.empty() ? Muted : Accent, 3);
             if (s->request.text.empty() && !s->action.empty() && s->action != s->task) add(s->action, Body, Muted, 0);
@@ -1543,15 +1685,25 @@ static void drawDetails(D2D1_RECT_F r) {
     endScroll(detailScroll, y + detailScroll.y - area.top + 6);
 }
 
+#include "away.inl"
 static void drawFeed(D2D1_RECT_F r) {
     panel(r);
     float x = r.left + 12, y = r.top + 9;
+    if (away::available()) {
+        string name = "While you were away";
+        if (away::history.periods.size() > 1) name += " · " + std::to_string(away::history.periods.size()) + " absences";
+        x += button(name,x,y,away::openTab,away::selected) + 6;
+        if (x+buttonWidth("Activity")+buttonWidth("Assignments")+buttonWidth("Dismiss")+30 > r.right) {
+            x = r.left + 12; y += 30;
+        }
+    }
     auto tab = [&](const char* name, bool tasks) {
-        x += button(name, x, y, [tasks] { showTasks = tasks; feedScroll.y = 0; redraw(); }, showTasks == tasks) + 6;
+        x += button(name, x, y, [tasks] { away::selected = false; showTasks = tasks; feedScroll.y = 0; redraw(); }, !away::selected && showTasks == tasks) + 6;
     };
     tab("Activity", false);
     tab("Assignments", true);
     y += 34;
+    if (away::selected) { away::draw(r,y); return; }
     if (!showTasks) {
         x = r.left + 12;
         auto chip = [&](const string& id, const string& name) {
@@ -1649,6 +1801,7 @@ static void drawTip(float W, float H) {
 }
 
 #include "management.inl"
+#include "find.inl"
 
 static bool createTarget() {
     if (target) return true;
@@ -1666,8 +1819,14 @@ static void dropTarget() {
     target = nullptr;
 }
 
+// What the header says about updates, and the top buttons too when nothing new arrives.
+static bool startingUpdates() { return !view.fresh && nowMs() - watcherStarted < 60000; }
+static string updateState() { return paused ? "Paused" : view.fresh ? "Live" : startingUpdates() ? "Starting updates…" : "Disconnected"; }
+static string cardDetail(const string& detail) { return paused || !view.fresh ? updateState() : detail; }
+
 static void paint() {
     if (!createTarget()) { dropTarget(); return; }
+    finder::dropOldMark();
     target->BeginDraw();
     target->SetTransform(D2D1::Matrix3x2F::Identity());
     target->Clear(D2D1::ColorF(Bg));
@@ -1680,7 +1839,7 @@ static void paint() {
     fill(box(0, 0, W, 52), 0x111520);
     fill(box(0, 51, W, 1), Line);
     const string brand = "AgentHub";
-    const string version = " Viewer v3";
+    const string version = " Viewer v4";
     float brandEnd = 16 + std::ceil(measure(brand, Title).width);
     float versionWidth = std::ceil(measure(version, Title).width);
     text(brand, 16, 13, brandEnd - 16, Title);
@@ -1689,60 +1848,75 @@ static void paint() {
     tab += button("Live office", tab, 13, [] { showBoard = showOrg = false; leaveStudio(false); }, !showManagement && !showStudio && !showBoard && !showOrg) + 6;
     tab += button("Management", tab, 13, [] { showBoard = showOrg = false; leaveStudio(true); }, showManagement && !showBoard && !showOrg) + 6;
     button("Agent Studio", tab, 13, [] { showBoard = showOrg = false; openStudio(); }, showStudio && !showBoard && !showOrg);
-    bool starting = !view.fresh && nowMs() - watcherStarted < 60000;
-    string state = paused ? "Paused" : view.fresh ? "Live" : starting ? "Starting updates…" : "Disconnected";
+    const bool starting = startingUpdates();
+    const string state = updateState();
     UINT stateInk = paused || starting ? Amber : view.fresh ? Accent : Red;
-    string pause = paused ? "Resume updates" : "Pause updates";
+    const string pause = string(paused ? "Resume" : "Pause") + (W < 900 ? "" : " updates");  // Short in a narrow window, to leave room for Find.
     float x = W - 16 - buttonWidth(pause);
     button(pause, x, 13, [] { paused = !paused; tick(); redraw(); });
     x -= buttonWidth("Guide") + 8;
     button("Guide", x, 13, [] { ShellExecuteW(window, L"open", L"https://garrrynedshed.github.io/AgentHub_Viewer/guide/", nullptr, nullptr, SW_SHOWNORMAL); });
+    x -= buttonWidth("Find") + 8;
+    button("Find", x, 13, finder::open);
+    hits.back().tip = finder::tip;
     x -= measure(state, Small).width + 16;
     text(state, x, 18, 200, Small, stateInk);
     dot(x - 10, 26, 3.5f, stateInk);
 
     float y = 64, pad = 14;
-    if (!view.waiting.empty()) {
-        auto& first = view.waiting[0];
-        string s = first.name + " in " + workspaceName(first.workspace) + " is waiting for your response";
-        if (view.waiting.size() > 1) s += " · " + std::to_string(view.waiting.size() - 1) + " more waiting";
+    // R15: the count of everything recorded as waiting on the customer. The same list as Overview, so it never disagrees.
+    if (const string s = waitBanner(waits, paused ? "Updates paused" : view.fresh ? "" : "Disconnected", nowMs(), starting ? nowMs() - opened : -1); !s.empty()) {
+        const bool stale = paused || !view.fresh;
+        const string open = "Open list";
+        const float ow = measure(open, Bold).width;
         auto r = box(pad, y, W - pad*2, 34);
-        fill(r, 0x33291c, 8);
-        outline(r, 0x7a6038, 8);
-        text(s, pad + 14, y + 8, W - 60, Bold, Amber);
-        // Each click moves on to the next agent that is waiting.
-        hit(r, [] {
-            if (view.waiting.empty() || !finishStudioEdit()) return;
-            size_t next = 0;
-            for (size_t i = 0; i < view.waiting.size(); ++i)
-                if (view.waiting[i].workspace == view.workspace && view.waiting[i].agent == selectedAgent) next = (i + 1) % view.waiting.size();
-            Waiting w = view.waiting[next];
-            showStudio = false;
-            showManagement = false;
-            pickFloor(w.workspace, w.agent);
-        });
+        fill(r, stale ? 0x3a1f24 : 0x33291c, 8);
+        outline(r, stale ? 0x7a3844 : 0x7a6038, 8);
+        text(s, pad + 14, y + 8, W - pad*2 - ow - 48, Bold, stale ? Red : Amber);
+        text(open + " ›", W - pad - ow - 30, y + 8, ow + 20, Bold, stale ? Red : Amber);
+        hit(r, openWaitList, "Open the Waiting on you list (W)");
         y += 44;
     }
     float fx = pad;
-    for (size_t i = 0; i < view.floors.size() && !showManagement && !showStudio && !showBoard && !showOrg; ++i) {
-        auto& f = view.floors[i];
-        string detail = !view.fresh ? "Disconnected" : f.active.empty() ? "No recent activity" : std::to_string(f.active.size()) + " active · " + f.active[0];
-        float w = std::clamp(std::max(measure(f.name, Bold).width + 24, measure(detail, Small).width) + 28, 150.f, 280.f);
+    // The floors, then Ideas and Promotions, all alike.
+    auto card = [&](const string& number, const string& name, string detail, bool on, bool active, const string& tip, std::function<void()> click, UINT colour = Accent) {
+        detail = cardDetail(detail);
+        float w = std::clamp(std::max(measure(name, Bold).width + 24, measure(detail, Small).width) + 28, 150.f, 280.f);
         if (fx + w > W - pad && fx > pad) { fx = pad; y += 54; }
         auto r = box(fx, y, w, 46);
-        bool on = f.path == view.workspace;
         fill(r, on || hovered(r) ? Raised : Panel, 8);
         outline(r, on ? Accent : Line, 8);
-        text(std::to_string(i + 1) + " · " + f.name, fx + 12, y + 5, w - 20, Bold);
-        text(detail, fx + 12, y + 24, w - 20, Small, f.active.empty() ? Muted : Accent);
-        string names;
-        for (auto& n : f.active) names += "\n" + n;
-        hit(r, [path = f.path] { pickFloor(path); }, f.path + names);
+        text(number + name, fx + 12, y + 5, w - 20, Bold);
+        text(detail, fx + 12, y + 24, w - 20, Small, active && !paused ? colour : Muted);
+        hit(r, std::move(click), tip);
         fx += w + 8;
+    };
+    if (!showManagement && !showStudio && !showBoard && !showOrg) {
+        for (size_t i = 0; i < view.floors.size(); ++i) {
+            auto& f = view.floors[i];
+            string names;
+            for (auto& n : f.active) names += "\n" + n;
+            card(std::to_string(i + 1) + " · ", f.name, f.active.empty() ? "No recent activity" : std::to_string(f.active.size()) + " active · " + f.active[0],
+                 f.path == view.workspace, !f.active.empty(), f.path + names, [path = f.path] { pickFloor(path); });
+        }
+        const auto ideas = ideaBoard(snapshot);
+        const auto openIdeas = std::count_if(ideas.begin(), ideas.end(), [](auto* i) { return ideaSection(*i) == IdeaSection::Open; });
+        card("", "Ideas", std::to_string(openIdeas) + " open", false, view.fresh && openIdeas, "Open the idea board",
+             [] { showBoard = true; boardTab = 1; pageScroll.y = 0; rebuild(); });
+        refreshChoices();
+        const auto reviews = allReviews();
+        const int waiting = awaitingDecisions(reviews);
+        const auto approvals = unrecorded(reviews);
+        const auto approved = approvals.count();
+        const bool unchecked = !approvals.unchecked.empty();
+        card("", "Promotions", reviewLoaded ? promotionsDetail(waiting, approved, unchecked) : "Could not read decisions", false,
+             view.fresh && reviewLoaded && (waiting || approved || unchecked), "Decide which ideas to select", [] { showBoard = true; boardTab = 2; pageScroll.y = 0; rebuild(); },
+             approved || unchecked ? Amber : Accent);
+        y += 56;
     }
-    if (!showManagement && !showStudio && !showBoard && !showOrg) y += 56;
 
     bool moving = false;
+    if (!showBoard) cards::resetColumns();
     if (showBoard) drawBoard(D2D1::RectF(pad, y, W - pad, H - pad));
     else if (showOrg) drawOrg(D2D1::RectF(pad, y, W - pad, H - pad));
     else if (showStudio) drawStudio(D2D1::RectF(pad, y, W - pad, H - pad));
@@ -1750,7 +1924,8 @@ static void paint() {
     else if (!view.floors.empty() && H - y > 120) {
         float side = std::clamp(W * .29f, 290.f, 420.f), lw = W - pad*3 - side, tall = H - y - pad;
         float top = showLive ? tall * .68f : std::min((lw - 12) * 496 / 832 + 49, tall * (tall < 560 ? .55f : .68f)), sx = pad*2 + lw;
-        if (!showLive && tall >= 560) top = std::max(top, std::min(tall - 152, 49 + officeLayout.height() * std::min(.625f, (lw - 12) / officeLayout.width())));  // A grown floor.
+        if (!showLive && tall >= 560) top = std::max(top, std::min(tall - 152, 49 + officeLayout().height() * std::min(.625f, (lw - 12) / officeLayout().width())));  // A grown floor.
+        if (away::selected) top = std::min(top, std::max(80.f,tall-228));
         float agentsH = std::min(tall * .45f, 46 + 44.f * view.agents.size());
         moving = drawFloor(box(pad, y, lw, top));
         drawFeed(D2D1::RectF(pad, y + top + 12, pad + lw, H - pad));
@@ -1758,6 +1933,7 @@ static void paint() {
         drawDetails(D2D1::RectF(sx, y + agentsH + 12, W - pad, H - pad));
     } else if (view.floors.empty()) text(problem.empty() ? "Waiting for agents" : problem, 0, H / 2 - 12, W, Title, Muted, false, true);
     if (draggingRoom) moving = drawHeldRoom() || moving;
+    else if (finder::showing) target->FillRectangle(box(0, 0, W, H), ink(0x080c14, .65f));
     else if (boxStart < 0) drawTip(W, H);
     if (target->EndDraw() == D2DERR_RECREATE_TARGET) { dropTarget(); redraw(); }
     if (moving) SetTimer(window, 2, 16, nullptr);
@@ -1825,14 +2001,19 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 for (auto& h : hits) link |= h.click && inside(h.r, p.x / scale, p.y / scale);
                 const int slot = floorSlotAt(p.x / scale, p.y / scale);
                 SetCursor(LoadCursor(nullptr, placingOffices && (slot >= 0 || boxStart >= 0) ? IDC_CROSS :
-                    draggedSlot >= 0 || (!link && slot >= 0 && officeLayout.roomAt(slot) >= 0)
+                    draggedSlot >= 0 || (!link && slot >= 0 && officeLayout().roomAt(slot) >= 0)
                     ? IDC_SIZEALL : link ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
             break;
         case WM_LBUTTONDOWN: {
+            if (finder::closed && DWORD(GetMessageTime()) - finder::closed < GetDoubleClickTime()) return 0;  // The second half of a double-click on a match or on Close.
             const POINT p{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
             const int slot = floorSlotAt(p.x / scale, p.y / scale);
+            if (std::none_of(hits.begin(), hits.end(), [&](auto& h) { return h.tip == finder::tip && inside(h.r, p.x / scale, p.y / scale); })) {
+                landing = {};
+                redraw();
+            }
             if (placingOffices && inside(floorScroll.area, p.x / scale, p.y / scale)) {
                 if (slot >= 0) {
                     boxStart = boxEnd = slot;
@@ -1848,11 +2029,11 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     click();
                     return 0;
                 }
-            if (slot >= 0 && officeLayout.roomAt(slot) >= 0) {
+            if (slot >= 0 && officeLayout().roomAt(slot) >= 0) {
                 draggedSlot = slot;
                 dragOrigin = p;
                 dragScale = floorScale;
-                const auto room = officeLayout.room(slot);
+                const auto room = officeLayout().room(slot);
                 roomGrab = {(p.x / scale - floorOrigin.x) / floorScale - room.x,
                             (p.y / scale - floorOrigin.y) / floorScale - room.y};
                 SetCapture(w);
@@ -1867,7 +2048,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 boxStart = boxEnd = -1;
                 ReleaseCapture();
                 if (inside(floorScroll.area, x, y)) {
-                    auto next = officeLayout;
+                    auto next = officeLayout();
                     const int added = next.addOffices(first, last);
                     if (added > 0 && saveOfficeLayout(next)) placingOffices = false;
                     else if (added < 0)
@@ -1882,12 +2063,14 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 draggedSlot = -1;
                 draggingRoom = false;
                 ReleaseCapture();
-                auto next = officeLayout;
+                auto next = officeLayout();
                 if (moved && dest >= 0 && next.moveRoom(source, dest) && saveOfficeLayout(next)) markers.clear();
                 redraw();
             }
             return 0;
         case WM_RBUTTONUP:
+            landing = {};
+            redraw();
             if (draggedSlot < 0 && !placingOffices) {
                 const float x = GET_X_LPARAM(b) / scale, y = GET_Y_LPARAM(b) / scale;
                 roomOptions(floorSlotAt(x, y), x, y);
@@ -1914,6 +2097,11 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 0;
         }
         case WM_KEYDOWN:
+            if (a == 'F' && finder::ctrlOnly()) {
+                if (draggedSlot < 0 && boxStart < 0 && !menuOpen && !finder::showing) finder::open();
+                return 0;
+            }
+            if (a == VK_ESCAPE && (b & (1LL << 30))) return 0;  // Still held down after closing Find or a form.
             if (a == VK_ESCAPE && (showBoard || showOrg)) {
                 if (showOrg && !orgCard.empty()) orgCard.clear();
                 else showBoard = showOrg = false;
@@ -1933,6 +2121,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (showStudio) {
                 int n = int(studioControls.size());
                 if (a == VK_ESCAPE) leaveStudio(false);
+                else if (a == 'W') openWaitList();   // Asks about unsaved badge changes first.
                 else if (a == 'S' && (GetKeyState(VK_CONTROL) < 0)) {
                     if (badgeSettings.save())
                         for (int i = 0; i < n; ++i)
@@ -1955,7 +2144,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 }
             }
             else if (a == 'S') openStudio();
+            else if (a == 'W') openWaitList();
             else if (a == 'M') setManagement(!showManagement);
+            else if (showManagement && a == VK_ESCAPE && records::opened) records::back();
             else if (showManagement && a == VK_ESCAPE) setManagement(false);
             else if (showManagement) {
                 const float leap = page == 6 ? statsLeap : 500;
@@ -1963,6 +2154,14 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 pageScroll.y = std::clamp(pageScroll.y + jump, 0.f, pageScroll.max);
                 if (a >= '1' && a <= '7') showPage(int(a - '1'));
                 if (page == 6 && (a == VK_LEFT || a == VK_RIGHT)) showWindow(a == VK_LEFT ? StatsWindow::Today : StatsWindow::Previous);
+                redraw();
+            }
+            else if (showBoard || showOrg) return 0;
+            else if (a == 'A' && away::available()) away::openTab();
+            else if (a == 'D' && away::selected && !(b & (1LL<<30))) away::dismiss();
+            else if (a == VK_NEXT || a == VK_PRIOR) {
+                float leap = std::max(20.f,feedScroll.area.bottom-feedScroll.area.top-24);
+                feedScroll.y = std::clamp(feedScroll.y + (a == VK_NEXT ? leap : -leap), 0.f, feedScroll.max);
                 redraw();
             }
             else if (a == VK_DOWN) step(1);
@@ -2000,11 +2199,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const bool ownFloor = ownSnapshot && argc == 5 && !lstrcmpW(argv[3], L"--layout");
     if (ownFloor) floorPath = argv[4];
     LocalFree(argv);
-    std::ifstream floorFile{std::filesystem::path(floorPath)};
-    std::error_code error;
-    floorUnread = !(floorFile >> officeLayout) && std::filesystem::exists(floorPath, error);
-    floorFile.close();
-    if (ownSnapshot && !ownFloor) floorPath.clear();
+    savesFloors = !ownSnapshot || ownFloor;
 
     if (!ownSnapshot) {
         CreateMutexW(nullptr, FALSE, L"Local\\AgentHub_Desktop");
@@ -2019,7 +2214,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) ||
         FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)) ||
         FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&writer)))) {
-        MessageBoxW(nullptr, L"AgentHub Viewer v3 could not start Direct2D.", L"AgentHub Viewer v3", MB_ICONERROR);
+        MessageBoxW(nullptr, L"AgentHub Viewer v4 could not start Direct2D.", L"AgentHub Viewer v4", MB_ICONERROR);
         return 1;
     }
     auto font = [](Font f, const wchar_t* name, DWRITE_FONT_WEIGHT weight, float size) {
@@ -2033,6 +2228,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     font(Pixel, L"Consolas", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11);
     font(Code, L"Consolas", DWRITE_FONT_WEIGHT_NORMAL, 12);
     font(Big, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 28);
+    font(NameTag, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 10);
+    fonts[NameTag]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, office::tagHeight, 9.5f);  // The baseline, from the strip's top.
 
     WNDCLASSEXW c{};
     c.cbSize = sizeof c;
@@ -2045,7 +2242,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     int w = std::min<int>(int(1280 * scale), work.right - work.left), h = std::min<int>(int(880 * scale), work.bottom - work.top);
-    window = CreateWindowExW(0, c.lpszClassName, L"AgentHub Viewer v3", WS_OVERLAPPEDWINDOW,
+    window = CreateWindowExW(0, c.lpszClassName, L"AgentHub Viewer v4", WS_OVERLAPPEDWINDOW,
         work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2, w, h, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
     scale = GetDpiForWindow(window) / 96.f;

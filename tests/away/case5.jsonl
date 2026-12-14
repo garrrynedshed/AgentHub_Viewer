@@ -1,0 +1,18 @@
+{"time":"2026-12-17T14:00:00.0000000Z","state":"on"}
+{"time":"2026-12-17T14:50:00.0000000Z","agent":"F:\\Sample_Lab|designer","session":"s-des3","state":"busy"}
+{"time":"2026-12-17T14:55:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog9","state":"busy"}
+{"time":"2026-12-17T14:56:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"dr-stu9","state":"busy"}
+{"time":"2026-12-17T14:56:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"tasks","tasks":["dr-t30"]}
+{"time":"2026-12-17T14:57:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe9","state":"busy"}
+{"time":"2026-12-17T15:02:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog9","state":"turn"}
+{"time":"2026-12-17T15:12:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe9","state":"turn"}
+{"time":"2026-12-17T14:58:30.0000000Z","agent":"F:\\Sample_Lab|designer","session":"s-des3","state":"idle"}
+{"time":"2026-12-17T15:08:00.0000000Z","agent":"F:\\Maple_Office|programmer","session":"ah-prog9","state":"idle"}
+{"time":"2026-12-17T15:12:00.0000000Z","agent":"F:\\Sample_Lab|process engineer","session":"s-pe9","state":"idle"}
+{"time":"2026-12-17T15:28:00.0000000Z","state":"off"}
+{"time":"2026-12-17T15:38:00.0000000Z","state":"on"}
+{"time":"2026-12-17T15:38:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"dr-stu9","state":"idle"}
+{"time":"2026-12-17T15:38:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"closed","tasks":["dr-t30"]}
+{"time":"2026-12-17T15:38:00.0000000Z","agent":"F:\\Garden_Desk|student","session":"","state":"tasks","tasks":[]}
+{"time":"2026-12-17T15:40:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog9","state":"busy"}
+{"time":"2026-12-17T15:43:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog9","state":"blocked"}

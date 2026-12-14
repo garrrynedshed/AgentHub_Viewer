@@ -1,13 +1,32 @@
 #include "board.hpp"
 #include "json.hpp"
 #include "model.hpp"
+#include "waiting.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <tuple>
+#include <windows.h>
 
 using std::string;
+
+string appKey(const string& path) {
+    string key = path;
+    std::replace(key.begin(), key.end(), '/', '\\');
+    while (!key.empty() && key.back() == '\\') key.pop_back();
+    if (std::all_of(key.begin(), key.end(), [](unsigned char c) { return c < 128; })) {
+        for (auto& c : key) c = char(std::tolower((unsigned char)c));
+        return key;
+    }
+    std::wstring w(key.size(), 0);   // An accented letter needs Windows' own table.
+    w.resize(size_t(MultiByteToWideChar(CP_UTF8, 0, key.data(), int(key.size()), w.data(), int(w.size()))));
+    std::wstring low(w.size(), 0);
+    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, w.data(), int(w.size()), low.data(), int(low.size()), nullptr, nullptr, 0);
+    key.resize(low.size() * 3);
+    key.resize(size_t(WideCharToMultiByte(CP_UTF8, 0, low.data(), int(low.size()), key.data(), int(key.size()), nullptr, nullptr)));
+    return key;
+}
 
 // Board dates may be a whole timestamp or a plain day ("2026-12-09").
 static int64_t boardTime(const Json& v) {
@@ -71,12 +90,14 @@ Board readBoard(const std::vector<BoardFile>& files, const std::vector<string>& 
             const Json& p = root["poster"];
             idea.poster = {p["persona"].str(), p["role"].str(), p["tool"].str(), p["workspace"].str()};
             idea.posted = boardTime(root["posted"]); idea.updated = boardTime(root["updated"]);
+            idea.postedDay = root["posted"].str().size() == 10;
             for (auto* n : root["notes"].items()) idea.notes.push_back({boardTime((*n)["time"]), (*n)["status"].str(), (*n)["text"].str()});
             for (auto* c : root["contributors"].items())
                 if (Poster who{(*c)["persona"].str(), (*c)["role"].str(), (*c)["tool"].str()}; !who.persona.empty() || !who.role.empty()) idea.contributors.push_back(who);
             b.ideas.push_back(std::move(idea));
         } catch (const std::exception&) {
             b.problems.push_back(f.name + " is not valid JSON (it may be mid-save)");
+            b.unreadable.push_back((f.pm ? "board/" : "board/ideas/") + f.name + " (not valid JSON)");
         }
     }
     // The newest decision wins. Plain days have no time, so on one day it is the later entry.
@@ -346,6 +367,31 @@ std::vector<const Idea*> openTeamIdeas(const Snapshot& s) {
     return out;
 }
 
+string ideaProgress(const Idea& idea, const Project& project) {
+    if (idea.status != "selected" || idea.requirement.empty()) return {};
+    int total = 0, complete = 0;
+    bool started = false;
+    for (const auto& task : project.tasks) {
+        const bool linked = !task.idea.empty() ? task.idea == idea.id :
+                            !task.requirement.empty() ? task.requirement == idea.requirement :
+                            task.title.starts_with(idea.requirement + " ");
+        if (!linked) continue;
+        ++total;
+        complete += task.status == "complete";
+        started |= task.status == "in progress";
+    }
+    const bool waiting = std::any_of(project.deliveries.begin(), project.deliveries.end(), [&](const auto& delivery) {
+        return awaitsCustomer(delivery.status) &&
+            std::any_of(delivery.parts.begin(), delivery.parts.end(), [&](const auto& part) {
+                return part.kind == "requirement" && part.id == idea.requirement;
+            });
+    });
+    string label = started ? "Work in progress" : waiting ? "Delivery awaiting your review" :
+                  total && complete == total ? "Tracked work complete" : total ? "Work assigned" : "Progress not recorded";
+    if (total) label += " · " + std::to_string(complete) + "/" + std::to_string(total) + " tracked tasks complete";
+    return label;
+}
+
 string ideaByline(const Idea& i) {
     string role = i.poster.role + (i.poster.persona.empty() ? "" : " (" + i.poster.persona + ")");
     string line = workspaceName(i.app.empty() ? i.poster.workspace : i.app) + " \xC2\xB7 " +
@@ -388,20 +434,25 @@ string promotionText(const Promotion& p, int64_t now) {
     return year == std::atoi(boardDay(now).c_str()) ? line : line + ", " + std::to_string(year);
 }
 
-std::vector<OfficeRecord> promotedOffices(const Snapshot& s, const Board& b, std::vector<string>& problems) {
+std::vector<OfficeRecord> promotedOffices(const Snapshot& s, const Board& b, const string& app, std::vector<string>& problems) {
     std::vector<OfficeRecord> out;
     for (auto o : b.offices) {
+        // R13 rev 4: an office and its promotion belong to the app whose board records them.
+        if (appKey(o.workspace) != appKey(app)) { problems.push_back("office for " + titleCase(o.agent) + ", because it is for " + o.workspace + ", another app"); continue; }
+        o.workspace = app;
         std::vector<string> names{roleKey(o.agent)};   // Every name this agent's files use.
         for (auto& e : b.employees)
             if (std::any_of(e.roles.begin(), e.roles.end(), [&](auto& r) { return roleKey(r) == names[0]; }))
                 for (auto& r : e.roles) names.push_back(roleKey(r));
         auto named = [&](const string& name) { return std::find(names.begin(), names.end(), roleKey(name)) != names.end(); };
         const Promotion* found = nullptr;
+        bool elsewhere = false;   // promoted in this board, but for another app (or none named)
         for (auto& p : b.promotions) {
-            const bool match = p.persona.empty() ? named(p.role) && (p.workspace.empty() || p.workspace == o.workspace) : named(p.persona);
-            if (match && (!found || p.date >= found->date)) found = &p;
+            if (!named(p.persona.empty() ? p.role : p.persona)) continue;
+            if (appKey(p.workspace) != appKey(app)) { elsewhere = true; continue; }
+            if (!found || p.date >= found->date) found = &p;
         }
-        if (!found) { problems.push_back("office for " + titleCase(o.agent) + ", who has no promotion"); continue; }
+        if (!found) { problems.push_back("office for " + titleCase(o.agent) + (elsewhere ? ", whose promotion is not for this app" : ", who has no promotion in this app's board")); continue; }
         o.name = promotedName(*found);
         auto lower = [](string t) { for (auto& c : t) c = char(std::tolower((unsigned char)c)); return t; };
         const bool known = std::any_of(s.projects.begin(), s.projects.end(), [&](auto& p) {
@@ -420,4 +471,68 @@ std::vector<const OrgPerson*> filterOrg(const OrgChart& chart, const string& app
     for (auto& p : chart.people)
         if ((app.empty() || p.workspace == app) && (tool.empty() || p.tool == tool)) out.push_back(&p);
     return out;
+}
+
+// A decision selects one idea. All its authors share that decision.
+static string authorName(const Poster& author) {
+    return author.persona.empty() ? titleCase(author.role) : author.persona;
+}
+
+static std::vector<Poster> authors(const Idea& idea) {
+    auto people = idea.contributors;
+    if (people.empty()) people.push_back(idea.poster);
+    std::vector<Poster> unique;
+    for (auto& a : people) {
+        const auto key = roleKey(authorName(a));
+        if (!key.empty() && std::none_of(unique.begin(), unique.end(), [&](auto& b) {
+            return key == roleKey(authorName(b));
+        })) unique.push_back(a);
+    }
+    return unique;
+}
+
+std::vector<PromotionReview> promotionReviews(const Snapshot& s) {
+    std::vector<PromotionReview> result;
+    for (auto& p : s.projects) {
+        std::vector<const Idea*> recent;
+        for (auto& i : p.board.ideas) recent.push_back(&i);
+        std::stable_sort(recent.begin(), recent.end(), [](auto a, auto b) { return a->updated > b->updated; });
+        for (auto* i : recent) {
+            if (i->status != "posted" && i->status != "under review") continue;
+            PromotionReview review{p.path, i->id, i->title.empty() ? i->id : i->title, i->description, {}, {}, i->updated};
+            for (auto& a : authors(*i)) {
+                auto name = authorName(a), key = roleKey(name);
+                auto rank = rankOf(a.role.empty() ? name : a.role, {});
+                for (auto& promo : p.board.promotions) {
+                    if (!promo.workspace.empty() && appKey(promo.workspace) != appKey(p.path)) continue;
+                    if (roleKey(promo.persona.empty() ? promo.role : promo.persona) == key)
+                        rank = std::max(rank, promotedRank(promo));
+                }
+                ReviewMember member{name, a.role, a.tool, rank};
+                for (auto* other : recent) {
+                    if (other == i || member.ideas.size() == 3) continue;
+                    auto team = authors(*other);
+                    if (std::none_of(team.begin(), team.end(), [&](auto& b) { return roleKey(authorName(b)) == key; })) continue;
+                    string entry = (other->title.empty() ? other->id : other->title) + " (" + other->status + ")";
+                    for (auto& b : team) if (roleKey(authorName(b)) != key) entry += " · " + authorName(b);
+                    member.ideas.push_back(entry);
+                }
+                // The dashboard is in ledger order and has no per-task timestamps.
+                for (auto t = p.tasks.rbegin(); t != p.tasks.rend() && member.tasks.size() < 3; ++t) {
+                    if (roleKey(t->owner) != key) continue;
+                    string entry = t->id + " · " + t->title + " (" + t->status + ")";
+                    if (!t->sharedTask.empty()) entry += " · " + t->sharedTask;
+                    member.tasks.push_back(entry);
+                }
+                review.team += (review.team.empty() ? "" : ", ") + name;
+                review.members.push_back(std::move(member));
+            }
+            result.push_back(std::move(review));
+        }
+    }
+    auto candidates = [](const auto& r) {
+        return std::any_of(r.members.begin(), r.members.end(), [](auto& m) { return m.rank != Rank::LeadEligible; });
+    };
+    std::stable_sort(result.begin(), result.end(), [&](auto& a, auto& b) { return candidates(a) > candidates(b); });
+    return result;
 }

@@ -240,7 +240,19 @@ StatsPage statsPage(const Snapshot& s, const vector<LogLine>& log, StatsWindow w
 
     std::map<string, string> rowOf;
     vector<Who> agents = everyone(s, rowOf);
-    History history = replay(log, rowOf, end);
+    // The log keeps each line as it was written, so one app can be spelled several ways in it.
+    std::map<string, string> spellings, known;
+    for (auto& x : s.sessions) spellings.emplace(appKey(x.workspace), x.workspace);
+    vector<LogLine> lines = log;
+    for (auto& line : lines) if (const size_t bar = line.agent.find('|'); bar != string::npos) {
+        const auto [found, first] = known.try_emplace(line.agent.substr(0, bar));
+        if (first) {
+            const auto spelling = spellings.find(appKey(found->first));
+            found->second = spelling == spellings.end() ? found->first : spelling->second;
+        }
+        line.agent.replace(0, bar, found->second);
+    }
+    History history = replay(std::move(lines), rowOf, end);
     std::set<string> listed;   // Apps with a known waiting time here.
     bool early = history.start > midnight;
     for (auto& who : agents) {

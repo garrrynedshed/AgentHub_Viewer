@@ -1,8 +1,10 @@
 #include "model.hpp"
 #include "lounge.hpp"
 #include "json.hpp"
+#include "run_stats.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <set>
 
@@ -16,7 +18,27 @@ static bool has(const string& s, const char* part) { return s.find(part) != stri
 static bool starts(const string& s, const char* prefix) { return s.rfind(prefix, 0) == 0; }
 static string capital(string s) { if (!s.empty()) s[0] = char(std::toupper((unsigned char)s[0])); return s; }
 
-int64_t parseTime(const string& t) {
+static string shortWorkSummary(const string& raw) {
+    string text = plainText(raw);
+    const string normalized = lower(text);
+    if (normalized == "unknown" || normalized == "unknown task") return {};
+    const auto sentence = text.find_first_of(".!?");
+    if (sentence != string::npos && sentence >= 15 &&
+        (sentence + 1 == text.size() || text[sentence + 1] == ' '))
+        text.resize(sentence + 1);
+    constexpr size_t limit = 112;
+    if (text.size() > limit) {
+        auto cut = text.rfind(' ', limit);
+        if (cut == string::npos || cut < limit / 2) {
+            cut = limit;
+            while ((static_cast<unsigned char>(text[cut]) & 0xc0) == 0x80) --cut;
+        }
+        text = text.substr(0, cut) + "…";
+    }
+    return text;
+}
+
+int64_t parseTime(const string& t, bool strict) {
     int y, mo, d, h, mi, s, used = 0;
     if (std::sscanf(t.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &y, &mo, &d, &h, &mi, &s, &used) != 6) return 0;
     size_t i = used;
@@ -27,6 +49,11 @@ int64_t parseTime(const string& t) {
     }
     int oh = 0, om = 0, sign = 0;
     if (i < t.size() && (t[i] == '+' || t[i] == '-') && std::sscanf(t.c_str() + i + 1, "%2d:%2d", &oh, &om) == 2) sign = t[i] == '+' ? 1 : -1;
+    if (strict) {
+        using namespace std::chrono;
+        if (used != 19 || !(year(y)/month(mo)/day(d)).ok() || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 ||
+            t[i-1] == '.' || (sign ? i+6 != t.size() || oh < 0 || oh > 14 || om < 0 || om > 59 : t.substr(i) != "Z")) return 0;
+    }
     // Days since 1970 in the Gregorian calendar.
     int64_t yy = y - (mo <= 2), era = yy / 400, yoe = yy - era * 400;
     int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
@@ -74,6 +101,17 @@ bool Session::codex() const {
     return provider != "claude" && id.size() == 36 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) || c == '-'; });
 }
 
+string Session::replyText(int64_t updated) const {
+    if (!updated || !active || !request.text.empty() || !request.kind.empty() || request.since ||
+        state == "finished" || state == "stopped" || action == "Turn completed" || action == "Turn stopped") return {};
+    if (replyLead) return "No time shown for leads because it would include waiting for helpers.";
+    if (provider != "codex" || state != "working" || id.empty() || parent.empty() || replyStart <= 0 ||
+        replyStart > time || time > updated || updated - time >= 15 * 60000) return "Start of this reply not recorded.";
+    const auto minutes = (updated - replyStart) / 60000;
+    return "On this reply for " + (minutes ? lengthText(minutes * 60000) : string("less than 1 min")) +
+        (replyWaited ? ", including waiting for your answer." : ".");
+}
+
 string Session::statusText(bool fresh, bool working) const {
     if (!fresh) return "Activity feed disconnected";
     if (!request.text.empty()) return request.kind == "approval" ? "Waiting for your approval" : "Waiting for your answer";
@@ -117,20 +155,29 @@ Snapshot readSnapshot(const string& file) {
     const Json root = Json::parse(file.substr(a, b - a + 1));
     Snapshot s;
     s.updated = parseTime(root["updated"].str());
-    s.primary = root["primaryWorkspace"].str();
+    // Every folder gets one spelling, so everything below can compare them as they are. The watcher's own apps come first, so theirs is used.
+    std::map<string, string> spellings;
+    auto app = [&](string path) {
+        while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) path.pop_back();
+        return path.empty() ? path : spellings.try_emplace(appKey(path), path).first->second;
+    };
+    s.primary = app(root["primaryWorkspace"].str());
     s.requirements = readRequirements(root["requirements"]);
     s.confidence = int(whole(root["confidence"]));
+    s.waitingVersion = int(whole(root["waitingVersion"], 0));
     for (auto* x : root["deliveries"].items()) s.deliveries.push_back({(*x)["date"].str(), (*x)["title"].str(), (*x)["status"].str()});
     const Json& board = root["dashboard"];
     s.dashboard = {board["scope"].str(), board["coverage"].str(), strings(board["issues"]), {}, parseTime(board["asOfUtc"].str()), int(whole(board["gate"]))};
     for (auto* x : board["tokens"].items()) s.dashboard.tokens.push_back({(*x)["owner"].str(), (*x)["owner"].type == Json::String, whole((*x)["total"])});
     for (auto* p : root["portfolio"].items()) {
         Project project;
-        project.path = (*p)["path"].str();
+        project.path = app((*p)["path"].str());
+        // An older watcher lists a folder once for each way a session spelled it.
+        if (std::any_of(s.projects.begin(), s.projects.end(), [&](auto& x) { return x.path == project.path; })) continue;
         project.requirements = readRequirements((*p)["requirements"]);
         project.hasLedger = (*p)["hasLedger"].truthy();
         for (auto* t : (*p)["tasks"].items())
-            project.tasks.push_back({(*t)["id"].str(), (*t)["owner"].str(), (*t)["title"].str(), (*t)["status"].str(), (*t)["role"].str(), (*t)["sharedTask"].str(), whole((*t)["tokensUsed"])});
+            project.tasks.push_back({(*t)["id"].str(), (*t)["owner"].str(), (*t)["title"].str(), (*t)["status"].str(), (*t)["role"].str(), (*t)["sharedTask"].str(), whole((*t)["tokensUsed"]), (*t)["handoff"]["idea"].str(), (*t)["handoff"]["requirement"].str()});
         const Json& g = (*p)["git"];
         if (g.type == Json::Object)
             project.git = {true, g["branch"].str(), g["status"].str(), g["changes"].type == Json::Number ? int(g["changes"].number) : -1, parseTime(g["checked"].str())};
@@ -139,10 +186,26 @@ Snapshot readSnapshot(const string& file) {
         for (auto* f : board["files"].items()) files.push_back({(*f)["name"].str(), (*f)["text"].str(), (*f)["pm"].truthy()});
         project.board = readBoard(files, strings(board["problems"]), board["present"].truthy());
         for (auto* r : (*p)["roster"].items()) project.roster.push_back({project.path, (*r)["tool"].str(), (*r)["role"].str(), (*r)["file"].str()});
+        for (auto* x : (*p)["deliveries"].items()) {
+            Delivery d{(*x)["date"].str(), (*x)["title"].str(), (*x)["status"].str(), int((*x)["line"].number)};
+            for (auto* q : (*x)["parts"].items())
+                d.parts.push_back({(*q)["kind"].str(), (*q)["id"].str(), (*q)["text"].str(), (*q)["file"].str(),
+                    (*q)["state"].str(), (*q)["note"].str(), int((*q)["line"].number)});
+            project.deliveries.push_back(std::move(d));
+        }
+        project.openQuestions = strings((*p)["openQuestions"]);
+        project.unreadable = strings((*p)["unreadable"]);
         s.projects.push_back(project);
     }
+    for (auto& p : s.projects) {
+        for (auto& x : p.board.promotions) x.workspace = app(x.workspace);
+        for (auto& x : p.board.offices) x.workspace = app(x.workspace);
+        for (auto& x : p.board.ideas) { x.app = app(x.app); x.poster.workspace = app(x.poster.workspace); }
+    }
+    std::set<std::pair<string, string>> seen;   // It also read that folder's Claude sessions once for each.
     for (auto* e : root["events"].items())
         s.events.push_back({parseTime((*e)["time"].str()), (*e)["actor"].str(), (*e)["peer"].str(), plainText((*e)["sharedTask"].str()), (*e)["delegation"].truthy()});
+    std::set<string> parents;
     for (auto* j : root["agents"].items()) {
         const Json& v = *j;
         Session x;
@@ -151,18 +214,27 @@ Snapshot readSnapshot(const string& file) {
         // Codex picks nicknames at random, so one that matches a promoted agent's name is not that agent.
         if (personaFor(s, x.name) && lower(x.name) != lower(x.role)) x.name.clear();
         if (x.name.empty()) x.name = x.role;
-        x.workspace = v["workspace"].str().empty() ? s.primary : v["workspace"].str();
+        x.workspace = v["workspace"].str().empty() ? s.primary : app(v["workspace"].str());
+        if (!x.id.empty() && !seen.insert({x.workspace, x.id}).second) continue;
         x.parent = v["parent"].str(); x.parentSession = v["parentSession"].str();
         x.provider = v["provider"].str(); x.state = v["state"].str();
         x.active = v["active"].truthy();
         x.time = parseTime(v["time"].str()); x.handoff = parseTime(v["handoff"].str());
-        x.request = {v["request"]["kind"].str(), v["request"]["text"].str()};
+        x.request = {v["request"]["kind"].str(), v["request"]["text"].str(), parseTime(v["request"]["since"].str())};
+        const auto& parent = x.parent.empty() ? x.parentSession : x.parent;
+        x.replyLead = parent.empty() || parent == x.id || v["replyTiming"].str() == "lead";
+        if (!parent.empty() && parent != x.id) parents.insert(parent);
+        if (x.provider == "codex" && v["replyTiming"].str() == "recorded" && v["replyWaited"].type == Json::Bool) {
+            x.replyStart = parseTime(v["replyStart"].str(), true);
+            x.replyWaited = v["replyWaited"].boolean;
+        }
 
         const vector<Task>* tasks = nullptr;
         for (auto& p : s.projects) if (p.path == x.workspace) tasks = &p.tasks;
         // An assignment that names exactly one ledger task is shown by that task's title.
         auto title = [&](const string& raw) {
             string text = plainText(raw);
+            if (lower(text) == "unknown" || lower(text) == "unknown task") return string{};
             const Task* match = nullptr;
             int count = 0;
             if (tasks) {
@@ -172,15 +244,22 @@ Snapshot readSnapshot(const string& file) {
             return count == 1 ? match->title : text;
         };
         x.task = title(v["task"].str());
+        x.action = plainText(v["action"].str());
         if (x.task.empty()) {
             string owner = x.name == "Project lead" ? "pm" : lower(x.name);
             if (tasks) for (auto& t : *tasks)
                 if (lower(t.owner) == owner && (t.status == "active" || t.status == "in progress"))
                     x.task += (x.task.empty() ? "Assigned in project ledger: " : " · ") + t.title;
-            if (x.task.empty()) x.task = noDetails;
+            if (x.task.empty()) {
+                if (x.active) {
+                    x.task = shortWorkSummary(v["progress"].str());
+                    if (x.task.empty() && !x.request.text.empty()) x.task = "Waiting for your response";
+                    if (x.task.empty()) x.task = shortWorkSummary(x.action);
+                    if (x.task.empty()) x.task = "Working, task title not recorded";
+                } else x.task = noDetails;
+            }
         }
         x.firstTask = title(v["firstTask"].str());
-        x.action = plainText(v["action"].str());
         x.lastResult = plainText(v["lastResult"].str());
         x.references = strings(v["references"]);
         x.skills = strings(v["skills"]);
@@ -201,6 +280,7 @@ Snapshot readSnapshot(const string& file) {
         }
         s.sessions.push_back(x);
     }
+    for (auto& x : s.sessions) if (parents.count(x.id)) x.replyLead = true;
     return s;
 }
 
@@ -295,8 +375,9 @@ View buildView(const Snapshot& s, const string& workspace, int64_t now) {
     vector<string> ordered(paths.begin(), paths.end());
     if (!s.primary.empty()) ordered.insert(ordered.begin(), s.primary);
     if (ordered.empty()) return v;
-    const bool hasSelection = std::find(ordered.begin(), ordered.end(), workspace) != ordered.end();
-    v.workspace = hasSelection ? workspace : ordered[0];
+    const auto selected = std::find_if(ordered.begin(), ordered.end(), [&](auto& path) { return appKey(path) == appKey(workspace); });
+    const bool hasSelection = selected != ordered.end();
+    v.workspace = hasSelection ? *selected : ordered[0];
     bool findActiveFloor = !hasSelection && v.fresh;
 
     for (auto& path : ordered) {

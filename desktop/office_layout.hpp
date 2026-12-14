@@ -7,14 +7,19 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <istream>
 #include <iterator>
 #include <map>
 #include <numeric>
 #include <ostream>
+#include <process.h>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -26,6 +31,15 @@ constexpr int maxColumns = 8;
 constexpr int paletteCount = 3;
 // Every room is one size and every hall and doorway is one width. Hall centers fall on whole units.
 constexpr int roomWidth = 242, roomHeight = 190, hallWidth = 56, floorEdge = 12;
+
+// By app and agent, with every spelling of an app's folder as one.
+struct ByAgent {
+    using Key = std::pair<std::string, std::string>;
+    bool operator()(const Key& a, const Key& b) const {
+        const auto x = appKey(a.first), y = appKey(b.first);
+        return x != y ? x < y : a.second < b.second;
+    }
+};
 
 enum class RoomType { Unassigned, Office, MeetingRoom, Workshop, Lounge };
 enum class Placing { Unchanged, Changed, FloorFull, NoSuchRoom };  // What became of an office record.
@@ -231,6 +245,23 @@ struct Layout {
         return Placing::Changed;
     }
 
+    // This app's own floor, from one that every app shared: without the other apps' agents, and without the offices their records
+    // built. Every other room keeps its place, and so does the hall.
+    // shortcut: the file does not say which room a record built, only whose office it is now. If the customer gave that agent
+    // another room of type Office, that one goes. Save the built room's number if that ever matters.
+    Layout forApp(const std::string& app) const {
+        auto its = [own = appKey(app)](const auto& entry) { return appKey(entry.first.first) == own; };
+        Layout next = *this;
+        for (const auto& record : placed) {
+            const int room = next.officeFor(record.first.first, record.first.second);
+            const bool mine = its(record) || std::any_of(offices.begin(), offices.end(), [&](auto& o) { return its(o) && o.second == room; });
+            if (!mine && next.roomType(room) == RoomType::Office) next.deleteRoom(next.slotFor(room));
+        }
+        std::erase_if(next.offices, [&](auto& o) { return !its(o); });
+        std::erase_if(next.placed, [&](auto& p) { return !its(p); });
+        return next;
+    }
+
     // An empty cell the floor grew past, outside the grid the customer chose: drawn dark.
     bool grownPast(int slot) const { return roomAt(slot) < 0 && !inOwnGrid(slot % columns, slot / columns); }
 
@@ -337,6 +368,8 @@ struct Layout {
                     std::string workspace, agent;
                     int room;
                     if (!(in >> std::quoted(workspace) >> std::quoted(agent) >> room)) return in;
+                    // Two spellings of one app used to be two apps. The first one saved counts.
+                    if (const auto same = next.offices.find({workspace, agent}); same != next.offices.end() && same->first.first != workspace) continue;
                     if (next.officeFor(workspace, agent) >= 0 || room < 0 || !next.assignOffice(workspace, agent, room)) {
                         in.setstate(std::ios::failbit);
                         return in;
@@ -351,7 +384,9 @@ struct Layout {
                     std::string workspace, agent;
                     int64_t date;
                     if (!(in >> std::quoted(workspace) >> std::quoted(agent) >> date)) return in;
-                    if (!next.placed.insert({{workspace, agent}, date}).second) {
+                    const auto [same, added] = next.placed.insert({{workspace, agent}, date});
+                    if (!added && same->first.first != workspace) same->second = std::max(same->second, date);
+                    else if (!added) {
                         in.setstate(std::ios::failbit);
                         return in;
                     }
@@ -365,7 +400,7 @@ struct Layout {
     }
 
     friend std::ostream& operator<<(std::ostream& out, const Layout& layout) {
-        out << layout.columns << ' ' << layout.count << (layout.placed.empty() ? "\nv5 " : "\nv6 ")  // v5 until it is needed.
+        out << layout.columns << ' ' << layout.count << (layout.v6() ? "\nv6 " : "\nv5 ")  // v5 until it is needed.
             << layout.retainedSlots << ' '
             << layout.rows << ' ' << layout.palette << '\n';
         for (int slot : layout.roomSlots) out << slot << ' ';
@@ -374,7 +409,7 @@ struct Layout {
         out << '\n' << layout.offices.size() << '\n';
         for (const auto& [key, room] : layout.offices)
             out << std::quoted(key.first) << ' ' << std::quoted(key.second) << ' ' << room << '\n';
-        if (!layout.placed.empty()) {
+        if (layout.v6()) {
             out << layout.ownColumns << ' ' << layout.ownRows << ' ' << layout.ownLeft << ' ' << layout.ownTop << ' ' << layout.placed.size() << '\n';
             for (const auto& [key, date] : layout.placed)
                 out << std::quoted(key.first) << ' ' << std::quoted(key.second) << ' ' << date << '\n';
@@ -387,11 +422,13 @@ private:
     static constexpr int slotLimit = 36;
     std::array<int, maxRooms> roomSlots{};
     std::array<RoomType, maxRooms> roomTypes{};
-    std::map<std::pair<std::string, std::string>, int> offices;
+    std::map<std::pair<std::string, std::string>, int, ByAgent> offices;
     int retainedSlots = 0;
 
-    std::map<std::pair<std::string, std::string>, int64_t> placed;  // The last office record used, by workspace and agent.
+    std::map<std::pair<std::string, std::string>, int64_t, ByAgent> placed;  // The last office record used, by workspace and agent.
     int ownColumns = 0, ownRows = 0, ownLeft = 0, ownTop = 0;  // The grid before it grew and where it is now; 0 until then.
+
+    bool v6() const { return !placed.empty() || ownColumns; }
 
     bool inOwnGrid(int column, int row) const {
         return !ownColumns || (column >= ownLeft && column < ownLeft + ownColumns && row >= ownTop && row < ownTop + ownRows);
@@ -448,7 +485,7 @@ constexpr const char* roomTypeNames[] = {"Unassigned", "Office", "Meeting room",
 
 inline std::string upper(std::string s) { for (auto& c : s) c = char(std::toupper((unsigned char)c)); return s; }
 
-// A room's sign. An office carries its agent's name for as long as the Project Manager's record does.
+// Keep the full name for placement records, menus and agent details.
 inline std::string roomName(const Layout& layout, int id, const std::vector<OfficeRecord>& records) {
     if (id < roleRooms) return roomNames[id];
     const auto type = layout.roomType(id);
@@ -458,7 +495,12 @@ inline std::string roomName(const Layout& layout, int id, const std::vector<Offi
     return type == RoomType::Unassigned ? label : label + " \xC2\xB7 " + roomTypeNames[int(type)];
 }
 
-// The room with this sign, or with this number ("Room 9"), or -1.
+inline std::string floorSign(const Layout& layout, int id, const std::vector<OfficeRecord>& records) {
+    if (id >= roleRooms && layout.roomType(id) == RoomType::Office) return "Office";
+    return roomName(layout, id, records);
+}
+
+// The room with this name, or with this number ("Room 9"), or -1.
 inline int roomNamed(const Layout& layout, const std::string& name, const std::vector<OfficeRecord>& records) {
     for (int id = 0; id < maxRooms; ++id) if (layout.slotFor(id) >= 0) {
         const auto sign = upper(roomName(layout, id, records));
@@ -472,6 +514,94 @@ inline std::vector<Placing> placeOffices(Layout& layout, const std::vector<Offic
     std::vector<Placing> all;
     for (const auto& r : records) all.push_back(layout.placeOffice(r.workspace, r.agent, roomNamed(layout, r.beside, records), r.date));
     return all;
+}
+
+// Each app's floor has its own file, named after the app's folder, beside the one floor every app used to share:
+// office-layout.local.txt, then office-layout.f%3A%5Cmy_app.local.txt. The shared file is only ever read.
+struct SavedFloor {
+    std::filesystem::path shared, file;  // file: empty if the floor must not be saved.
+    std::string app;
+    Layout plan;
+    bool unread = false;  // There is a saved floor, but it could not be read. The plan is a stand-in.
+    bool inUse = false;   // Unread because it could not even be opened, so it may be perfectly good.
+};
+enum class Saving { Saved, Failed, Reread };  // Reread: the saved floor could be read after all. It is the plan now, and the change was dropped.
+
+inline std::filesystem::path floorFile(const std::filesystem::path& shared, const std::string& app) {
+    std::wstring name = shared.filename().wstring(), part = L".";
+    for (unsigned char c : appKey(app)) {
+        char code[4];
+        std::snprintf(code, sizeof code, std::isalnum(c) || c == '_' || c == '-' || c == '.' ? "%c" : "%%%02X", c);
+        for (const char* p = code; *p; ++p) part += wchar_t(*p);
+    }
+    return shared.parent_path() / name.insert(std::min(name.find(L'.'), name.size()), part);
+}
+
+// The app's own floor, or its part of the shared one until it has been changed.
+inline SavedFloor readFloor(const std::filesystem::path& shared, const std::string& app) {
+    SavedFloor floor;
+    floor.shared = shared;
+    floor.app = app;
+    floor.file = floorFile(shared, app);
+    auto read = [&](const std::filesystem::path& file) {  // False if there is no such file.
+        std::error_code error;
+        if (!std::filesystem::exists(file, error) && !error) return false;
+        std::ifstream in(file);
+        floor.unread = !(in >> floor.plan);
+        floor.inUse = floor.unread && (!in.is_open() || in.bad());
+        return true;
+    };
+    if (!read(floor.file) && read(shared)) floor.plan = floor.plan.forApp(app);
+    return floor;
+}
+
+// Tries again to read a floor that could not be read. True if the saved one is now the plan.
+inline bool rereadFloor(SavedFloor& floor) {
+    if (!floor.unread) return false;
+    auto again = readFloor(floor.shared, floor.app);
+    floor.inUse = again.inUse;
+    if (again.unread) return false;
+    if (floor.file.empty()) again.file.clear();
+    floor = std::move(again);
+    return true;
+}
+
+// What the customer is told while the floor shown is a stand-in, or "".
+inline std::string standInNotice(const SavedFloor& floor) {
+    return !floor.unread ? "" : floor.inUse
+        ? "Stand-in rooms: your saved floor is in use by another program. Changes can't be saved until it can be read."
+        : "Stand-in rooms: your saved floor could not be read. If you change these, the damaged file is kept as a copy.";
+}
+
+// Failed: nothing was changed. A floor that could not be read is never written over for a record, or while it is in use.
+// The customer's own change replaces a damaged one, once it has been copied to a new .bak file.
+inline Saving saveFloor(SavedFloor& floor, const Layout& next, bool byCustomer) {
+    namespace fs = std::filesystem;
+    if (rereadFloor(floor)) return Saving::Reread;
+    if (floor.unread && (!byCustomer || floor.inUse)) return Saving::Failed;
+    if (!floor.file.empty()) {
+        std::error_code error;
+        const auto with = [&](const std::wstring& end) { return fs::path(floor.file.wstring() + end); };
+        if (floor.unread && fs::exists(floor.file, error)) {
+            int n = 1;
+            auto copy = with(L".bak");
+            while (fs::exists(copy, error) && !error) copy = with(L".bak" + std::to_wstring(++n));
+            if (!error) fs::copy_file(floor.file, copy, error);  // Fails if that name has just been taken.
+        }
+        if (error) return Saving::Failed;
+        const auto temp = with(L"." + std::to_wstring(_getpid()) + L".tmp");
+        std::ofstream out(temp);
+        out << next;
+        out.close();
+        if (out.good()) fs::rename(temp, floor.file, error);
+        if (!out.good() || error) {
+            fs::remove(temp, error);
+            return Saving::Failed;
+        }
+    }
+    floor.plan = next;
+    floor.unread = floor.inUse = false;
+    return Saving::Saved;
 }
 
 } // namespace office

@@ -1,0 +1,14 @@
+{"time":"2026-12-15T03:40:00.0000000Z","state":"on"}
+{"time":"2026-12-15T04:30:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-vd5","state":"busy"}
+{"time":"2026-12-15T04:35:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog6","state":"busy"}
+{"time":"2026-12-15T04:35:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"","state":"tasks","tasks":["sim-t14","sim-t15"]}
+{"time":"2026-12-15T04:38:00.0000000Z","agent":"F:\\Garden_Desk|programmer","session":"dr-prog7","state":"busy"}
+{"time":"2026-12-15T04:39:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-vd5","state":"turn"}
+{"time":"2026-12-15T04:52:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-vd5","state":"turn"}
+{"time":"2026-12-15T04:52:00.0000000Z","agent":"F:\\Maple_Office|visual designer","session":"ah-vd5","state":"done"}
+{"time":"2026-12-15T04:58:00.0000000Z","state":"off"}
+{"time":"2026-12-15T05:03:00.0000000Z","state":"on"}
+{"time":"2026-12-15T05:10:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"","state":"closed","tasks":["sim-t14"]}
+{"time":"2026-12-15T05:10:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"","state":"tasks","tasks":["sim-t15"]}
+{"time":"2026-12-15T05:20:00.0000000Z","agent":"F:\\Garden_Desk|programmer","session":"dr-prog7","state":"idle"}
+{"time":"2026-12-15T05:36:00.0000000Z","agent":"F:\\Sample_Lab|programmer","session":"s-prog6","state":"turn"}

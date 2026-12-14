@@ -1,6 +1,6 @@
 # AgentHub guide
 
-How to use the AgentHub Windows app. It covers AgentHub Viewer v3, as of December 11, 2026. You can also read this as a [web page](https://garrrynedshed.github.io/AgentHub_Viewer/guide/).
+How to use the AgentHub Windows app. It covers AgentHub Viewer v4, as of December 12, 2026. You can also read this as a [web page](https://garrrynedshed.github.io/AgentHub_Viewer/guide/).
 
 The screenshots use a made-up team and made-up projects.
 
@@ -16,17 +16,20 @@ The app starts the watcher that reads your local Codex and Claude Code sessions.
 
 ![The floor plan, agent list, agent details and activity feed](screenshots/live-office.png)
 
-- **Workspaces:** each card along the top is a project. Click one to see its agents.
-- **Floor plan:** each square is an agent role, in its own office or the room that matches its job. Agents that are working together move to the meeting room, unless they have their own office. Point at a square for a summary, or click it for details.
+- **Workspaces:** each card along the top is a project. Click one to see its agents. The last two cards, **Ideas** and **Promotions**, open those pages of the task board.
+- **Floor plan:** each square is an agent role, in its own office or the room that matches its job. Agents that are working together move to the meeting room, unless they have their own office. Point at a square for a summary, or click it for details. A name tag beside a square shows who it is, shortened if needed. Tags that don't fit in a crowded room or a small window are left out, so point at the square for the name.
 - **Agents:** the list shows each role's status and when it was last active. A green dot means working, amber means collaborating or waiting for you, and gray means inactive.
 - **Details:** the panel at the lower right shows current work, the skills a Codex agent loaded, who a Codex session delegated work to, and completed turns. Click a turn to read its result.
+- **Current reply** — Select an agent and read its session in Details. A verified Codex start shows how long the current reply has been open, including any confirmed wait for your answer. The line can include quiet time. A longer reply alone says nothing about whether an agent needs help. Claude helpers and uncertain starts say “Start of this reply not recorded.” Leads can be waiting for helpers, so their time is hidden. Waiting, finished, paused and disconnected sessions show no timer.
 - **Activity and Assignments:** the panel at the bottom lists recent events, which you can filter by agent, or the project's assignments.
-- **Pause updates:** stops the app from refreshing. Choose **Resume updates** to catch up.
+- **Pause updates:** stops the app from refreshing. Choose **Resume updates** to catch up. In a narrow window the button says **Pause** or **Resume**.
 
 ### Offices and the lounge
 
 ![Ada and Ben face to face in the lounge, with an idle agent on the sofa](screenshots/lounge.png)
 
+- **One floor per app:** each app has its own rooms, grid and colors. Adding, moving, deleting, resizing or recoloring changes only the floor shown. An office the Project Manager records is built only on that app's floor.
+- **Where floors are saved:** each floor gets its own file in the viewer's folder the first time it changes. Keep `office-layout.local.txt`, the floor every app used to share. The app only reads it, and floors without their own file start from it.
 - **New offices:** ask the Project Manager to give a promoted agent an office, and name the room to put it beside. The app adds it to the floor, with a lounge if you don't have one. Rooms shrink to stay in view.
 - **Add a room:** click a plus sign. To add several, choose **Place offices** and drag a box over empty cells. The floor holds up to 30 rooms.
 - **Change a room's type:** click the three dots on a room you added. Choose **Office**, **Meeting room**, **Workshop**, **Lounge** or **Unassigned**.
@@ -47,7 +50,7 @@ Click the chart in the Project Management office to open the **Org chart**. It s
 
 ### Idea board
 
-Click the TV in the Meeting Room and choose **Idea board**, or click the coffee table in the lounge.
+Click **Ideas** at the top of Live office, or the TV in the Meeting Room and then **Idea board**, or click the coffee table in the lounge.
 
 ![Open ideas, completed ideas and ideas not going ahead](screenshots/idea-board.png)
 
@@ -56,6 +59,14 @@ Click the TV in the Meeting Room and choose **Idea board**, or click the coffee 
 - **Not going ahead:** not selected or withdrawn. Hidden when empty.
 
 A line such as "Promotion: Ada: Student to Specialist, Dec 1" shows who an idea promoted. If you select a team idea, every agent it names is promoted.
+
+## Find
+
+Press `Ctrl+F` or click **Find** at the top. Type part of the name, title or ID of an agent, task, requirement or idea in any app. Capitals, accents and word order don't matter. Choose a match with Up and Down, then press `Enter`, or click it.
+
+The viewer opens the right page and marks the item **Found** until you click something or change page. Scrolling keeps the mark. `Esc` closes Find and leaves you where you were.
+
+Find does not look in chats or results. An agent is listed once it has worked in an app. If an app's records can't be read, Find names the file.
 
 ## Agent Studio
 
@@ -84,9 +95,9 @@ Messages between Codex agents are encrypted in their logs, so they show as "(enc
 
 ![A designer waiting for an answer](screenshots/request.png)
 
-An amber banner appears when an agent needs your input or approval. Click it to go to that agent. If several are waiting, each click moves to the next one.
+An amber banner at the top of every view counts everything recorded as needing your answer: agents' questions, the open questions in each app's project log, deliveries awaiting your acceptance, assignments whose status names you, and ideas to review. It also names any app whose records could not be read. Click it, or press W, to open the Waiting on you list at the top of Overview. While the viewer is connected or paused, the banner is hidden when nothing is recorded and every app was read. When updates are disconnected or paused, it turns red and says when the list was last checked. When disconnected, it stays visible even if nothing was recorded, and adds the date if that wasn't today.
 
-For a Codex agent, the button in the details panel opens its thread in Codex. For a Claude agent, the panel names the session to answer in.
+In the list, Respond in Codex opens a Codex agent's thread, a Claude question names the session to answer in, and Show on floor goes to that agent on the office floor. The agent's details panel still has the same answer button.
 
 ## Management
 
@@ -94,7 +105,9 @@ Click **Management** at the top. Rows with an arrow open to show more.
 
 ### Overview
 
-Pending requests, project KPIs, what each workspace is doing, and whether its Git branch is up to date.
+Waiting on you, project KPIs, what each workspace is doing, and whether its Git branch is up to date. Waiting on you groups questions, deliveries, assignments and ideas, oldest first, with each row's app, when it started waiting (or Not recorded) and where to answer. Times are Montreal time. Questions asked in plain chat, Claude permission prompts and agents' approval requests are not listed. The viewer never hides a row or marks work accepted.
+
+The five cards count only the app named above them. Project confidence shows the score out of 100 for the lowest-scoring must-have. It cannot predict success. Ready to build counts must-haves at the required score with no blocker, including any already built. A passed test still needs separate acceptance. Assignments count equally regardless of size. The last card counts deliveries awaiting your review. Use the numbers below each card to check the totals. A dash means the count is unavailable.
 
 ![The Overview page](screenshots/management-overview.png)
 
@@ -219,6 +232,7 @@ The Project Manager scores each requirement out of 100. Each check earns all of 
 | `M` | Open Management | Return to Live office |
 | `L` | Switch between Floor plan and Live work | |
 | `S` | Open Agent Studio | Open Agent Studio |
+| `Ctrl+F` | Open Find | Open Find |
 | `1` to `9` | Choose a workspace | Choose a page (`1` to `7`) |
 | Left and Right | | Agent stats: Today or Previous session |
 | `Esc` | Close the task board or org chart, or stop placing or moving a room | Return to Live office |
@@ -233,14 +247,29 @@ In Agent Studio, `Tab` or Up and Down move between controls, `Enter` selects, `C
 - **"Disconnected":** updates have stopped. The app tries to restart the watcher every 30 seconds.
 - **A busy agent shows "No recent activity":** it has not logged anything for two minutes, often because it is waiting for a long command.
 - **A Claude chat is missing:** main chats show as Project lead. The app finds Claude chats in SimulationDev App, its own folder and any folder where you have used Codex.
+- **"Stand-in rooms":** your saved floor could not be read, so these are default rooms. If another program is using the file, your floor comes back by itself and changes can't be saved until then. If the file is damaged, your first change saves a new floor and keeps the damaged file as a `.bak` copy.
 - **"Office waiting":** if the floor is full, delete a room you don't need. If the floor could not be saved, the app keeps trying.
 
 ## Privacy
 
-The app reads session records on your computer and does not upload them. `office-state.js` can contain chat and assignment history, so keep it out of anything you share. Check your own screenshots before you post them.
+The app reads session records on your computer and does not upload them. `office-state.js` can contain chat and assignment history, so keep it out of anything you share. Check your own screenshots before you post them. The Viewer masks recognized keys and passwords in activity and new conversation exports. It cannot detect every secret. Keep snapshots, local activity logs, office layouts, decision files and exported conversations private. The original session records are unchanged.
 
 ## Agent Studio design preview
 
 Download the [Agent Studio mockup](https://github.com/garrrynedshed/SimulationDev_App/blob/a1ddf38ee54123c51bd2138411f268cadac43e92/SimulationDev_App/design/hub-agent-studio/mockup.html) using **Download raw file**, then open it in a browser. Choose a worker type, change its badge color, save it and find its marker on the office floor. Edits last for the current preview session. The [design notes](https://github.com/garrrynedshed/SimulationDev_App/blob/a1ddf38ee54123c51bd2138411f268cadac43e92/SimulationDev_App/design/hub-agent-studio/notes.md) explain the prototype controls, role summaries and source citations.
 
 Browse the Hub role definitions for [Claude](https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.claude/agents) and [Codex](https://github.com/garrrynedshed/AgentHub_Viewer/tree/main/.codex/agents).
+
+## Promotion review
+
+In **Live office**, choose **Ideas** or **Promotions** beside the workspace cards. Both pages open in the main window. Switch between them on the task board, or press Esc to return to the floor.
+
+**Promotions** shows individual candidates and ideas awaiting a decision. Each candidate lists their proposed rank, recent projects and ideas. Choose **Approve** to confirm the promotion or **Postpone...** to pick a suggested assignment or enter your own.
+
+For a posted idea or one under review, the page shows up to three other ideas and three tasks per contributor in that app. Tasks follow the dashboard's last-listed order because the records have no dates. A contributor already at Lead-eligible can still have an idea selected.
+
+Choose **Approve** to select the whole idea, **Decline** to turn it down, or **Postpone...** to enter the next assignment instead. **Approve** and **Decline** are also beside each idea on the Idea board. Use another button to change your decision. A declined idea promotes nobody and moves to **Not going ahead** when the Project Manager records it. If the idea's title, description, date or contributors change later, the page shows your earlier decision and asks you to decide again.
+
+After you approve something, it shows as **Approved, not recorded yet** until the Project Manager adds it to the app's official record. The **Promotions** card in Live office counts these, and the page lists them first, with when you approved each one and which Project Manager to tell. If a record can't be read, or an approved idea leaves the board with no decision, the page says so.
+
+The viewer saves decisions in the local file `promotion-reviews.local.txt` beside the executable. The Project Manager checks the latest entry for that workspace and idea against the current board before recording the selection or handing out the assignment. No agent starts automatically. Board status, waiting counts and ranks reflect the manager's official records.

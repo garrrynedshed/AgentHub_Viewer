@@ -1,4 +1,4 @@
-# Checks the activity log on made-up data, then the watcher itself in a temporary folder with a made-up home.
+﻿# Checks the activity log on made-up data, then the watcher itself in a temporary folder with a made-up home.
 # powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-activity-log.ps1
 param([string]$Out = $env:TEMP)
 $ErrorActionPreference='Stop'
@@ -90,7 +90,7 @@ Check 'the first recording starts even after a quick restart' (@([IO.File]::Read
 
 # --- The watcher, from a copy with its own mutex, home and project ---
 $copy=New-Item -ItemType Directory (Join-Path $Out 'hub')
-Copy-Item (Join-Path $app 'activity-log.ps1'),(Join-Path $app 'github-status.ps1'),(Join-Path $app 'read-management-dashboard.ps1') $copy
+Copy-Item (Join-Path $app 'hide-secrets.ps1'),(Join-Path $app 'secret-rules.inc'),(Join-Path $app 'activity-log.ps1'),(Join-Path $app 'github-status.ps1'),(Join-Path $app 'read-management-dashboard.ps1'),(Join-Path $app 'read-delivery-records.ps1') $copy
 $code=[IO.File]::ReadAllText((Join-Path $app 'watch-office.ps1'))
 $mutex="Local\AgentHub_ViewPlatform_Watcher'"; $sleep='Start-Sleep -Seconds 2'
 if (!$code.Contains($mutex) -or !$code.Contains($sleep)) { throw 'The watcher changed; update this test first.' }
@@ -113,6 +113,7 @@ function Found($id) { $agents | Where-Object {$_.id -eq $id} }
 
 Put "$claude\lead1.jsonl" @{type='user';timestamp=(Stamp -60);message=@{content='SECRET'}}
 Put "$claude\lead1.jsonl" (Reply 'm0' 'text' -59)
+Put "$claude\limit1.jsonl" @{type='user';timestamp=(Stamp -1);message=@{content='SECRET'}}
 'a1','a2','a3' | ForEach-Object { Helper $_ }
 (Get-Item "$run\agent-a2.jsonl").LastWriteTimeUtc=[DateTime]::UtcNow.AddMinutes(-20)
 Put "$run\journal.jsonl" @{type='started';agentId='a1'}
@@ -128,6 +129,9 @@ $testStep={
       Check 'a helper silent for 15 minutes is not' (!(Found 'agent-a2').active)
       Check 'the lead is busy through its helpers' (@(Lines $null 'lead1' 'busy').Count -eq 1)
       Check 'the first pass counts no turns' ((Turned) -eq '')
+      $limit=Reply 'error1' 'text' 0 '<synthetic>'
+      $limit.message.content[0].text="You've hit your limit · resets tomorrow"
+      Put "$claude\limit1.jsonl" $limit
       Work 'a1'; Work 'a3'
       Put "$run\journal.jsonl" @{type='result';agentId='a1';result='SECRET'}
       [IO.File]::AppendAllText("$run\journal.jsonl",'{"type":"result",')
@@ -139,6 +143,7 @@ $testStep={
       Check 'a result line finishes the helper' ((Found 'agent-a1').state -eq 'finished' -and !(Found 'agent-a1').active)
       Check 'a half-written result waits' (Found 'agent-a3').active
       Check 'each finished turn counts once, and copies do not' ((Turned) -eq 'agent-a1 c1 lead1')
+      Check 'a usage limit stops the main session' ((Found 'limit1').state -eq 'stopped' -and @(Lines $null 'limit1')[-1].state -eq 'idle')
       [IO.File]::AppendAllText("$run\journal.jsonl","`"agentId`":`"a3`"}`n")
       Complete 'f1' 'own' 0; Work 'a1'
       $script:held=[IO.File]::Open($testLog,'Open','Read','None')

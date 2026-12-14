@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Mockup: Waiting on you (R15)</title>
+<style>
+  /* Colors and type from desktop/main.cpp, layout from design/run-stats/mockup.html */
+  :root { --bg:#0d1018; --panel:#141925; --raised:#1b2231; --line:#272f40; --muted:#98a5bb; --text:#edf2fc; --accent:#79e0c6; --amber:#efb978; --red:#f3a99d; --head:#1a2130; --quiet:#64728a; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:14px; background:#05070b; color:var(--text); font:13px/1.35 "Segoe UI",sans-serif; }
+  #controls { border:1px dashed var(--quiet); border-radius:8px; padding:8px 12px; margin:0 auto 12px; max-width:1180px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; }
+  #controls strong { color:var(--amber); margin-right:6px; }
+  button { font:12px "Segoe UI",sans-serif; height:26px; padding:0 12px; border-radius:6px; border:1px solid var(--line); background:var(--head); color:var(--text); cursor:pointer; }
+  button:hover { background:#263248; }
+  button[aria-pressed=true] { background:#203332; border-color:#487c70; color:var(--accent); }
+  button:focus-visible, #banner:focus-visible, #page:focus-visible { outline:2px solid var(--text); outline-offset:1px; }
+  #scroller { overflow-x:auto; }
+  #app { width:1180px; min-width:860px; height:720px; margin:0 auto; background:var(--bg); border:1px solid var(--line); display:flex; flex-direction:column; }
+  header { height:52px; flex:none; background:#111520; border-bottom:1px solid var(--line); padding:0 16px; display:flex; align-items:center; gap:6px; }
+  header b { font-size:18px; font-weight:600; margin-right:18px; } header b span { color:var(--accent); }
+  .small { font-size:12px; } .muted { color:var(--muted); } .right { margin-left:auto; }
+  #feed { font-size:12px; margin:0 8px 0 auto; }
+  main { flex:1; min-height:0; padding:12px 14px 14px; display:flex; flex-direction:column; }
+  .bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  /* Banner: same amber card as today's "is waiting for your response" banner */
+  #banner { flex:none; display:flex; align-items:center; gap:10px; min-height:34px; padding:6px 14px; margin-bottom:10px; border-radius:8px; background:#33291c; border:1px solid #7a6038; color:var(--amber); font-weight:600; cursor:pointer; }
+  #banner.stale { background:#2a1f1f; border-color:#8a4f47; }
+  #banner .go { margin-left:auto; font-weight:400; text-decoration:underline; }
+  #banner[hidden] { display:none; }
+  #page { flex:1; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#3d4a60 transparent; }
+  h2 { font-size:15px; font-weight:600; margin:6px 0 4px; }
+  h3 { font-size:12px; font-weight:600; color:var(--muted); margin:14px 0 4px; text-transform:none; }
+  .note { color:var(--muted); font-size:12px; margin:0 0 8px; }
+  .warn { color:var(--amber); margin:0 0 8px; }
+  .unread { background:#2a1f1f; border:1px solid #8a4f47; border-radius:8px; padding:8px 12px; margin:6px 0 8px; color:var(--red); }
+  .unread b { color:var(--text); }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { background:var(--head); color:var(--muted); font-size:12px; font-weight:400; text-align:left; padding:6px 7px; }
+  td { background:var(--panel); border-bottom:1px solid var(--line); padding:7px; vertical-align:top; overflow-wrap:anywhere; }
+  td small { display:block; font-size:12px; color:var(--muted); }
+  td.nr { color:var(--amber); }
+  .kind { display:inline-block; font-size:11px; padding:0 6px; border-radius:4px; border:1px solid var(--line); color:var(--muted); margin-right:6px; }
+  .empty { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; color:var(--muted); }
+  .floorcards { display:flex; gap:8px; margin-bottom:10px; }
+  .fc { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:5px 12px; width:220px; }
+  .fc.on { border-color:var(--accent); }
+  .placeholder { flex:1; border:1px dashed var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; color:var(--quiet); }
+  .kpis { display:flex; gap:8px; } .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; flex:1; } .kpi b { display:block; font-size:20px; }
+</style>
+
+<div id="controls"><strong>MOCKUP. Sample data: made-up apps, agents and times.</strong> Show: <span id="states" class="bar"></span></div>
+<div id="scroller"><div id="app">
+  <header><b>AgentHub <span>Viewer v3</span></b>
+    <button data-view="office">Live office</button><button data-view="manage">Management</button><button data-view="studio">Agent Studio</button>
+    <span id="feed"></span><button tabindex="-1">Guide</button><button tabindex="-1">Pause updates</button></header>
+  <main>
+    <div id="banner" role="button" tabindex="0" aria-live="polite"></div>
+    <div id="body" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+  </main>
+</div></div>
+
+<script>
+// All rows are sample data. "now" is Dec 11, 2:30 PM, Montreal time.
+const NOW = "2:30 PM";
+const APPS = { S:"Coffee_Shop_App", H:"Garden_Planner", D:"Book_Club" };
+const ROWS = [
+  // kind, app, what, detail, since (null = not recorded), age, where
+  { k:"q", app:APPS.S, what:"Designer asks: Should the menu board show prices with tax?", detail:"Input requested · Codex", since:"Today, 1:58 PM", age:"32 min", staleAge:"7 min", where:'<button>Respond in Codex</button><br><button style="margin-top:6px">Show on floor ›</button>' },
+  { k:"q", app:APPS.H, what:"Programmer asks: Should the **frost alert** use the *local* forecast?", detail:"Input requested · Claude Code · Markdown shown as written", since:null, where:'In the Claude session <b>Garden beds v2</b><br><button style="margin-top:6px">Show on floor ›</button>' },
+  { k:"d", app:APPS.S, what:"Loyalty card mockup", detail:"Delivery record: Awaiting customer review", since:"Dec 6", age:"5 days", where:"Tell the Coffee_Shop_App Project Manager: accepted or what to change" },
+  { k:"d", app:APPS.H, what:"Watering schedule v1", detail:"Delivery record: Awaiting customer review", since:"Dec 9", age:"2 days", where:"Tell the Garden_Planner Project Manager: accepted or what to change" },
+  { k:"a", app:APPS.S, what:"Check the receipt printer wording", detail:"Assignment, owner: Designer · status: awaiting customer review", since:null, where:"Tell the Coffee_Shop_App Project Manager" },
+  { k:"i", app:APPS.H, what:"Frost alerts on the garden map", detail:"Idea, posted by Ada (programmer, Claude Code)", since:"Dec 10", age:"1 day", where:'<button>Open idea board</button><small>Select it by telling the Project Manager</small>' },
+];
+const GROUPS = { q:"Questions for you", d:"Deliveries awaiting your acceptance", a:"Assignments waiting on you", i:"Ideas to review" };
+const KIND = { q:"Question", d:"Delivery", a:"Assignment", i:"Idea" };
+const STATES = { normal:"6 items, one app unreadable", long:"20 deliveries", empty:"All cleared", emptyUnread:"Cleared, one app unreadable", stale:"Disconnected" };
+let state = "normal", view = "office", page = "Overview";
+const $ = id => document.getElementById(id);
+
+function rows() {
+  if (state === "empty" || state === "emptyUnread") return [];
+  if (state !== "long") return ROWS;
+  const more = Array.from({length:18}, (_, i) => ({ k:"d", app: i % 3 ? APPS.S : APPS.H, what:"Sample delivery " + (i + 3), detail:"Delivery record: Awaiting customer review", since:"Dec " + (7 + Math.floor(i / 6)), age:(4 - Math.floor(i / 6)) + " days", where:"Tell the Project Manager" }));
+  return [...ROWS.slice(0, 3), ...more, ...ROWS.slice(3)];
+}
+const unreadable = () => state !== "empty";  // The banner, the list and the Live office tile all use this.
+const counts = r => ["q","d","a","i"].map(k => [k, r.filter(x => x.k === k).length]).filter(([,n]) => n);
+const plural = (n, w) => n + " " + (n === 1 ? w : w.endsWith("y") ? w.slice(0, -1) + "ies" : w + "s");
+
+function banner() {
+  const r = rows(), b = $("banner"), stale = state === "stale";
+  b.className = stale ? "stale" : "";
+  const parts = counts(r).map(([k, n]) => plural(n, KIND[k].toLowerCase()));
+  if (!r.length && !unreadable()) { b.hidden = true; return; }
+  b.hidden = false;
+  let s = r.length ? `${plural(r.length, "recorded item")} need your answer: ${parts.join(", ")}` : "No recorded requests";
+  if (unreadable()) s += ` · Could not read ${APPS.D}`;
+  if (stale) s = `Disconnected. As of 2:05 PM, ` + s.charAt(0).toLowerCase() + s.slice(1);
+  b.innerHTML = `<span aria-hidden="true">▲</span><span>${s}</span><span class="go">Open list</span>`;
+  b.setAttribute("aria-label", s + ". Open the list on Overview.");
+}
+
+function list() {
+  const r = rows();
+  let h = `<h2>Waiting on you</h2><p class="note">Checked ${state === "stale" ? "2:05 PM (disconnected since)" : NOW}, Montreal time · Only what agents and the Project Managers recorded. Questions asked in plain chat and Claude permission prompts are not listed.</p>`;
+  if (state === "stale") h += `<p class="warn">Disconnected. This list stops at 2:05 PM and may have changed since.</p>`;
+  if (unreadable()) h += `<div class="unread"><b>Could not read ${APPS.D}:</b> board/pm-record.json (not valid JSON). What this file records is not counted. Tell the ${APPS.D} Project Manager.</div>`;
+  if (!r.length) return h + `<div class="empty">No recorded requests, checked ${NOW}.</div>`;
+  for (const [k, n] of counts(r)) {
+    h += `<h3>${GROUPS[k]} · ${n}${k === "d" ? " · from the delivery records; some may already be accepted in chat, and the Project Manager clears those" : ""}</h3>`;
+    h += `<table><colgroup><col style="width:39%"><col style="width:15%"><col style="width:15%"><col style="width:31%"></colgroup><thead><tr><th>What</th><th>App</th><th>Waiting since</th><th>Where to answer</th></tr></thead><tbody>`;
+    h += r.filter(x => x.k === k).map(x => `<tr><td><span class="kind">${KIND[k]}</span>${x.what}<small>${x.detail}</small></td><td>${x.app}</td>` +
+      (x.since ? `<td>${x.since}<small>${state === "stale" && x.staleAge || x.age}</small></td>` : `<td class="nr">Not recorded<small>Listed after dated items</small></td>`) +
+      `<td>${x.where}</td></tr>`).join("");
+    h += `</tbody></table>`;
+  }
+  return h;
+}
+
+function body() {
+  const B = $("body");
+  if (view === "office") {
+    B.innerHTML = `<div class="floorcards"><div class="fc on"><b>1 · ${APPS.S}</b><div class="small" style="color:var(--accent)">3 active · Designer</div></div><div class="fc"><b>2 · ${APPS.H}</b><div class="small muted">No recent activity</div></div><div class="fc"><b>3 · ${APPS.D}</b>${unreadable() ? '<div class="small" style="color:var(--red)">Could not read</div>' : '<div class="small muted">No recent activity</div>'}</div></div><div class="placeholder">Office floor, unchanged (not part of this mockup)</div>`;
+  } else if (view === "studio") {
+    B.innerHTML = `<div class="placeholder">Agent Studio, unchanged (not part of this mockup)</div>`;
+  } else {
+    const pages = ["Overview","Assignments","Requirements","AI usage","Agents","Activity","Agent stats"];
+    let h = `<div class="bar" style="margin-bottom:10px">${pages.map(p => `<button data-page="${p}" aria-pressed="${p === page}">${p}</button>`).join("")}<span class="right small muted">Updated ${state === "stale" ? "2:05 PM" : NOW}</span></div><div id="page" tabindex="0">`;
+    if (page === "Overview") h += list() + `<h2 style="margin-top:22px">Coffee_Shop_App project KPIs</h2><div class="kpis"><div class="kpi"><span class="small muted">Project confidence</span><b>45%</b></div><div class="kpi"><span class="small muted">Awaiting customer review</span><b>${rows().filter(x => x.k === "d").length}</b></div><div class="kpi"><span class="small muted">Assignments complete</span><b>61%</b></div></div><p class="note" style="margin-top:8px">All workspaces and GitHub status follow, unchanged.</p>`;
+    else h += `<div class="placeholder" style="height:400px">${page} page, unchanged (not part of this mockup)</div>`;
+    B.innerHTML = h + `</div>`;
+    B.querySelectorAll("[data-page]").forEach(b => b.onclick = () => { page = b.dataset.page; draw(); });
+  }
+}
+
+function draw() {
+  document.querySelectorAll("#states button").forEach(b => b.setAttribute("aria-pressed", b.dataset.s === state));
+  document.querySelectorAll("header [data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view));
+  $("feed").innerHTML = state === "stale" ? '<span style="color:var(--red)">● Disconnected</span>' : '<span style="color:var(--accent)">● Live</span>';
+  banner(); body();
+  console.assert(state !== "normal" || rows().length === 6, "normal state must show 6 rows, as in the proposed test");
+}
+function openList() { view = "manage"; page = "Overview"; draw(); const p = $("page"); p.scrollTop = 0; p.focus(); }
+$("banner").onclick = openList;
+$("banner").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { openList(); e.preventDefault(); } };
+addEventListener("keydown", e => { if ((e.key === "w" || e.key === "W") && !e.ctrlKey && !e.altKey && e.target.tagName !== "INPUT") openList(); });
+document.querySelectorAll("header [data-view]").forEach(b => b.onclick = () => { view = b.dataset.view; draw(); });
+for (const [s, label] of Object.entries(STATES)) { const b = document.createElement("button"); b.textContent = label; b.dataset.s = s; b.onclick = () => { state = s; draw(); }; $("states").append(b); }
+draw();
+</script>
+</html>

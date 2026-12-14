@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "live.hpp"
 #include "json.hpp"
+#include "secrets.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -9,7 +10,7 @@ using std::string;
 using std::vector;
 namespace fs = std::filesystem;
 
-// Keeps line breaks, drops control codes and encrypted bodies, and limits the length.
+// Keeps line breaks, drops control codes and encrypted bodies, hides keys and passwords, and then limits the length.
 static string tidy(const string& raw, size_t limit) {
     string out;
     for (size_t i = 0; i < raw.size();) {
@@ -24,11 +25,13 @@ static string tidy(const string& raw, size_t limit) {
             if (i < raw.size()) ++i;
             continue;
         }
-        if (out.size() >= limit && (c & 0xC0) != 0x80) { out += "…"; break; }
         if (c >= 32 || c == '\n') out += char(c);
         else if (c == '\t') out += "  ";
         ++i;
     }
+    out = hideSecrets(out);
+    while (limit < out.size() && (out[limit] & 0xC0) == 0x80) ++limit;
+    if (limit < out.size()) out.replace(limit, string::npos, "…");
     size_t a = out.find_first_not_of(" \n"), b = out.find_last_not_of(" \n");
     return a == string::npos ? "" : out.substr(a, b - a + 1);
 }

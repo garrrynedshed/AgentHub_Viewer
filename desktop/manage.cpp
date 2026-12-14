@@ -1,4 +1,5 @@
 #include "manage.hpp"
+#include "waiting.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -12,6 +13,15 @@ static string lower(string s) { for (char& c : s) c = char(std::tolower((unsigne
 static bool isMust(const Requirement& r) { return lower(r.priority) == "must"; }
 static bool isOpen(const Requirement& r) { return !r.proven || !r.remaining.empty(); }
 static bool isDone(const Task& t) { return t.status == "complete"; }
+static string percentage(int n, int of) {
+    const int whole = int((100LL * n + of / 2) / of);
+    if (n == 0 || n == of || (whole > 0 && whole < 100)) return to_string(whole) + "%";
+    // Show tenths only where whole-number rounding would imply none or all.
+    if (1000LL * n < of) return "<0.1%";
+    if (1000LL * (of - n) < of) return ">99.9%";
+    const int tenths = int((1000LL * n + of / 2) / of);
+    return to_string(tenths / 10) + "." + to_string(tenths % 10) + "%";
+}
 static string join(const vector<string>& v, const char* gap, const string& none = "") {
     string out;
     for (auto& s : v) out += (out.empty() ? "" : gap) + s;
@@ -69,7 +79,7 @@ Management buildManagement(const Snapshot& s, int64_t now, const std::function<s
     const bool fresh = now - s.updated < 15000;
     const Dashboard& d = s.dashboard;
     m.primary = workspaceName(s.primary);
-    m.workspaces = {{"Workspace", "Working now", "Open must-haves", "Waiting on you"}, {2, 3, 3, 2}};
+    m.workspaces = {{"Workspace", "Working now", "Open must-haves", "Agent questions"}, {2, 3, 3, 2}};
     m.git = {{"Workspace", "Branch", "Push status", "Changed files", "Last check"}, {2, 1.5f, 3, 1.2f, 1.5f}};
     m.groups = {{"Assignment", "Workspace", "Agents", "Complete"}, {4, 1.6f, 2, 1}, "No assignments recorded."};
     m.agents = {{"Agent", "Workspace", "Completed / assigned"}, {1.5f, 1.8f, 4}, "No task ledger available.", 2};
@@ -94,10 +104,7 @@ Management buildManagement(const Snapshot& s, int64_t now, const std::function<s
             vector<string> tasks;
             for (auto* x : a.working) tasks.push_back(x->task);
             if (!tasks.empty()) working.push_back(a.name);
-            for (auto* x : a.requests) {
-                waiting.push_back(x->name + (x->request.kind == "approval" ? " · approval" : " · input"));
-                m.requests.push_back({name, *x});
-            }
+            for (auto* x : a.requests) waiting.push_back(x->name + (x->request.kind == "approval" ? " · approval" : " · input"));
             roles.insert({a.id, a.name});
             m.directory.rows.push_back({{name, a.name, a.status, join(tasks, " · ", "—"), to_string(a.history.size())}});
         }
@@ -138,13 +145,16 @@ Management buildManagement(const Snapshot& s, int64_t now, const std::function<s
             }
         for (auto& g : groups) {
             vector<string> people, lines;
+            vector<Row::Line> places;
             for (auto& t : g.tasks) {
                 if (std::find(people.begin(), people.end(), t.owner) == people.end()) people.push_back(t.owner);
                 lines.push_back(t.owner + " · " + t.title + " · " + statusName(t.status));
+                places.push_back({t.id, places.empty() ? 0 : places.back().at + places.back().size + 1, lines.back().size()});
             }
             auto finished = std::count_if(g.tasks.begin(), g.tasks.end(), isDone);
             Row row{{g.title, name, join(people, ", "), to_string(finished) + " / " + to_string(g.tasks.size())}, "group/" + p.path + "/" + g.title, join(lines, "\n")};
             row.part = finished == (long long)g.tasks.size();
+            row.tasks = places;
             m.groups.rows.push_back(row);
         }
         for (auto& e : activity(s, p.path)) {
@@ -174,37 +184,76 @@ Management buildManagement(const Snapshot& s, int64_t now, const std::function<s
         m.agents.rows.push_back(row);
     }
     m.completed = total ? float(done) / total : 0;
-    m.completion = total ? to_string(int(m.completed * 100 + .5f)) + "% of assignments complete · " + to_string(done) + " complete, " + to_string(total - done) + " open" : "No assignments recorded";
+    m.completion = total ? percentage(done, total) + " of assignments complete · " + to_string(done) + " complete, " + to_string(total - done) + " open" : "No assignments recorded";
     m.ledgerNote = "Counts use recorded task ledgers." + (noLedger.empty() ? "" : " No ledger available for " + join(noLedger, ", ") + ".");
     m.scopeSummary = m.requirements.rows.empty() ? "Requirements register unavailable." : to_string(mustOpen) + " of " + to_string(mustCount) +
         " must-have requirements have open milestones. " + to_string(mustUnproven) + " await acceptance-test evidence.";
     if (!m.requirements.rows.empty()) m.unmet.empty = "No unmet must-have requirements.";
 
-    // Project KPIs for the primary workspace.
+    // Overview uses only the primary app, even when another floor is selected.
     int must = 0, atGate = 0, proven = 0, review = 0;
+    vector<string> lowest;
     for (auto& r : s.requirements) if (isMust(r)) {
         ++must;
+        if (r.score == s.confidence) lowest.push_back(r.id);
         proven += r.proven;
         atGate += d.gate >= 0 && r.score >= d.gate && lower(r.blocker) == "none";
     }
     for (auto& x : s.deliveries) {
-        string status = lower(x.status);
-        size_t at = status.find("awaiting");
-        review += at != string::npos && status.find("review", at) != string::npos;
+        review += awaitsCustomer(x.status);   // R15: the same rule as the Waiting on you list, so the two agree.
         m.deliveries.rows.push_back({{x.date, x.title, x.status}});
     }
-    vector<Task> tasks;
-    for (auto& p : s.projects) if (p.path == s.primary) tasks = p.tasks;
+    const Project* primary = nullptr;
+    for (auto& p : s.projects) if (p.path == s.primary) primary = &p;
+    const vector<Task> noTasks;
+    const auto& tasks = primary ? primary->tasks : noTasks;
     const int finished = int(std::count_if(tasks.begin(), tasks.end(), isDone));
-    auto ratio = [&](const string& title, int n, int of, const string& detail) {
-        bool ok = of > 0 && n >= 0;
-        m.metrics.push_back({title, ok ? to_string(int(100.f * n / of + .5f)) + "%" : "—", detail, ok ? float(n) / of : -1});
+    auto unreadable = [&](const string& file) {
+        return primary && std::any_of(primary->unreadable.begin(), primary->unreadable.end(),
+            [&](const string& issue) { return issue.starts_with(file); });
     };
-    ratio("Project confidence", s.confidence, 100, s.confidence < 0 ? "Score unavailable" : "Lowest must-have score");
-    ratio("Must-haves at gate", d.gate < 0 ? -1 : atGate, must, d.gate < 0 ? "Gate unavailable" : to_string(atGate) + " of " + to_string(must) + " at " + to_string(d.gate) + " points or higher with no blocker");
-    ratio("Required scope proven", proven, must, to_string(proven) + " of " + to_string(must) + " must-haves with full test evidence");
-    ratio("Assignments complete", finished, int(tasks.size()), to_string(finished) + " of " + to_string(tasks.size()) + " scoped assignments verified");
-    m.metrics.push_back({"Awaiting customer review", to_string(review), "Of " + to_string(s.deliveries.size()) + " recorded deliveries"});
+    auto listProblem = [&](const string& name, const string& path) {
+        const string file = workspaceName(path) + ": ";
+        for (auto& issue : d.issues) if (issue.starts_with(file)) {
+            if (issue == file + "Empty requirements table.") return name + " is empty.";
+            if (issue.starts_with(file + "Cannot find path")) return name + " is missing.";
+            return name + " could not be read.";
+        }
+        if (unreadable(path)) return name + " could not be read.";
+        return name + " is missing, empty or could not be read.";
+    };
+    const string noMust = s.requirements.empty() ? listProblem("The requirements list", "project/requirements.md")
+                                                : "No requirement is marked Must.";
+    if (!must || s.confidence < 0 || lowest.empty()) {
+        m.metrics.push_back({"Project confidence", "—", !must ? noMust : "The lowest must-have score is unavailable."});
+    } else {
+        const auto count = lowest.size();
+        if (count > 3) lowest.resize(3);
+        string ids = join(lowest, ", ");
+        if (count > 3) ids += " and " + to_string(count - 3) + " more";
+        m.metrics.push_back({"Project confidence", to_string(s.confidence) + " / 100",
+            string("Points for the lowest-scoring ") + (count == 1 ? "must-have, " : "must-haves, ") + ids +
+            ". This score does not predict success.", s.confidence / 100.f});
+    }
+    auto ratio = [&](const string& title, int n, int of, const string& detail) {
+        if (!of || n < 0) {
+            m.metrics.push_back({title, "—", detail});
+            return;
+        }
+        m.metrics.push_back({title, percentage(n, of), to_string(n) + " of " + to_string(of) + detail, float(n) / of});
+    };
+    ratio("Must-haves ready to build", d.gate < 0 ? -1 : atGate, must,
+        !must ? noMust : d.gate < 0 ? "The points needed to start building are unavailable." :
+        string(atGate == 1 ? " has " : " have ") + to_string(d.gate) + " points or more and no blocker." +
+        (atGate ? " Some may already be built." : ""));
+    ratio("Must-haves with a passed test", proven, must, !must ? noMust : " recorded as passed. Your acceptance is separate.");
+    ratio("Assignments complete", finished, int(tasks.size()), !tasks.empty() ? " marked complete. Big and small count the same." :
+        primary && primary->hasLedger ? "No assignments are listed yet." : listProblem("The assignment list", "dashboard/tasks.json"));
+    string deliveries = s.deliveries.empty() ? (unreadable("project/log.md") ? "The delivery records could not be read." : "No delivery records found.") :
+        to_string(review) + " of " + to_string(s.deliveries.size()) + (s.deliveries.size() == 1 ? " delivery" : " deliveries") +
+        " awaiting your review.";
+    m.metrics.push_back({"Deliveries waiting for you", s.deliveries.empty() ? "—" : to_string(review),
+        deliveries + " For questions, ideas and other apps, see Waiting on you above."});
 
     // AI usage.
     std::set<string> names;
