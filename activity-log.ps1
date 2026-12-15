@@ -66,10 +66,10 @@ function Update-ActivityLog($snapshot,[string]$path,[DateTime]$now,$alive,$turns
     $time=Activity-Time $t.time
     if ($agentOf[$t.session] -and $time -ge $act.start) { $new.Add((Activity-Line $time $agentOf[$t.session] $t.session 'turn')) }
   }
-  # A lead is busy while any helper under it is busy, and its change is timed by the last of them.
+  # A lead is busy while any helper under it is busy, otherwise blocked while any is blocked (R12), and its change is timed by the last of them.
   foreach ($id in @($state.Keys)) {
-    $up=$parent[$id]; $seen=@{}; $busy=$state[$id] -eq 'busy'
-    while ($up -and $state[$up] -and !$seen[$up]) { $seen[$up]=$true; if ($busy) {$state[$up]='busy'}; if ($when[$id] -gt $when[$up]) {$when[$up]=$when[$id]}; $up=$parent[$up] }
+    $up=$parent[$id]; $seen=@{}; $from=$state[$id]
+    while ($up -and $state[$up] -and !$seen[$up]) { $seen[$up]=$true; if ($from -eq 'busy' -or ($from -eq 'blocked' -and $state[$up] -ne 'busy')) {$state[$up]=$from}; if ($when[$id] -gt $when[$up]) {$when[$up]=$when[$id]}; $up=$parent[$up] }
   }
   foreach ($id in $state.Keys) {
     $before=$act.last["$($agentOf[$id])|$id"]; $was=$before.value

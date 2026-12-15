@@ -88,6 +88,17 @@ $fresh=Join-Path $Out 'fresh.local.txt'; $activity=$null
 foreach ($x in 40,40.5) { Update-ActivityLog $quiet $fresh (At $x) (At 39.2) $turns }
 Check 'the first recording starts even after a quick restart' (@([IO.File]::ReadAllLines($fresh) -match '"state":"on"').Count -eq 1)
 
+# R12: busy wins, else a blocked helper at any depth makes its lead blocked, also a done or idle lead. Own log.
+$testLog=Join-Path $Out 'blocked.local.txt'; $activity=$null; $clock=50
+$ask=@{text='SECRET'}
+$leads=@((Agent 'l1' 'Project lead' 'finished' 50),(Agent 'l2' 'Project lead' 'finished' 50),(Agent 'l3' 'Project lead' 'waiting' 50),(Agent 'h3' 'designer' 'finished' 50 'l3'))
+Pass 51 (Snap ($leads+@((Agent 'b1' 'designer' 'working' 50 'l1' $ask),(Agent 'w2' 'designer' 'working' 50 'l2'),(Agent 'b2' 'designer' 'working' 50 'l2' $ask),(Agent 'g3' 'designer' 'working' 50 'h3' $ask))) @())
+Check 'a done lead with a blocked helper is blocked' (@(Lines $null 'l1')[-1].state -eq 'blocked')
+Check 'a lead with a busy and a blocked helper is busy' (@(Lines $null 'l2')[-1].state -eq 'busy' -and !@(Lines $null 'l2' 'blocked').Count)
+Check 'a blocked helper of a helper makes an idle top lead blocked' (@(Lines $null 'l3')[-1].state -eq 'blocked' -and @(Lines $null 'h3')[-1].state -eq 'blocked')
+Pass 52 (Snap ($leads+@((Agent 'b1' 'designer' 'finished' 51.5 'l1'),(Agent 'w2' 'designer' 'working' 50 'l2'),(Agent 'b2' 'designer' 'working' 50 'l2' $ask),(Agent 'g3' 'designer' 'working' 50 'h3' $ask))) @())
+Check 'a lead whose blocked helper ends goes back to its own state' (@(Lines $null 'l1')[-1].state -eq 'done' -and @(Lines $null 'l3')[-1].state -eq 'blocked')
+
 # --- The watcher, from a copy with its own mutex, home and project ---
 $copy=New-Item -ItemType Directory (Join-Path $Out 'hub')
 Copy-Item (Join-Path $app 'hide-secrets.ps1'),(Join-Path $app 'secret-rules.inc'),(Join-Path $app 'activity-log.ps1'),(Join-Path $app 'github-status.ps1'),(Join-Path $app 'read-management-dashboard.ps1'),(Join-Path $app 'read-delivery-records.ps1') $copy
