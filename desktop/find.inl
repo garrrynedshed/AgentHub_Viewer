@@ -232,6 +232,7 @@ static bool go(const Item& i) {
     if (!there()) return false;
     if (!finishStudioEdit()) return true;
     if (!there()) return false;  // New records can arrive while that question is open.
+    computer::close();  // R29: Find opens its item on the page under the monitor.
     records::opened = showOrg = false;
     showBoard = i.kind == Kind::Idea;
     if (i.kind == Kind::Agent) {

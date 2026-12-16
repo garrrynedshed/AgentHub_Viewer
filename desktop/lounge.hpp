@@ -12,7 +12,7 @@ constexpr int64_t loungeDelay = 120000;  // Two minutes.
 constexpr int meetingRoom = 4;
 
 struct Seat { int room, index; bool session = false; bool operator==(const Seat&) const = default; };
-struct Resident { std::string id; int home; bool rests = false, session = false; int64_t since = INT64_MAX; };  // since: when it finished.
+struct Resident { std::string id; int home; bool rests = false, session = false; int64_t since = INT64_MAX; bool gitStatus = false; };  // since: when it finished.
 // When each agent finished, by workspace and role. Keep one for as long as the viewer runs.
 using IdleSince = std::map<std::pair<std::string, std::string>, int64_t>;
 
@@ -92,7 +92,8 @@ inline std::vector<Resident> residents(const Snapshot& s, const View& v, const L
     for (const auto& a : v.agents) {
         const int office = a.git ? -1 : layout.officeFor(v.workspace, a.id);
         const auto since = idle.find({v.workspace, roleKey(a.id)});
-        all.push_back({a.id, office >= 0 ? office : a.room, restsInLounge(s, v, a, idle, now), inSession(a), since == idle.end() ? INT64_MAX : since->second});
+        all.push_back({a.id, office >= 0 ? office : a.room, restsInLounge(s, v, a, idle, now), inSession(a),
+                       since == idle.end() ? INT64_MAX : since->second, a.git != nullptr});
     }
     return all;
 }
@@ -115,7 +116,9 @@ inline void seatAgents(std::map<std::string, Seat>& kept, std::vector<Resident> 
     std::vector<int> lounges;
     for (int room = 0; room < maxRooms; ++room) if (layout.roomType(room) == RoomType::Lounge) lounges.push_back(room);
 
-    if (!connected) for (const auto& a : agents) stay(a, [&](const Seat& at) { return layout.slotFor(at.room) >= 0; });
+    if (!connected) for (const auto& a : agents) stay(a, [&](const Seat& at) {
+        return a.gitStatus ? at.room == a.home && at.index > 0 : layout.slotFor(at.room) >= 0;
+    });
     else if (!lounges.empty()) {
         for (const auto& a : agents) if (a.session) stay(a, [&](const Seat& at) { return at.session && at.room == lounges[0]; });
         for (const auto& a : agents) if (a.session)  // The middle seats first.
@@ -126,6 +129,10 @@ inline void seatAgents(std::map<std::string, Seat>& kept, std::vector<Resident> 
         for (const auto* a : resting) stay(*a, [&](const Seat& at) { return layout.roomType(at.room) == RoomType::Lounge && at.index < loungeSeats; });
         for (const auto* a : resting) for (int room : lounges) for (int i = 0; i < loungeSeats; ++i) sit(*a, {room, i});
     }
+    // Operations has one desk. Reserve its first standing place for the status badge
+    // before keeping home seats, but never count it against the lounge capacity.
+    for (const auto& a : agents) if (a.gitStatus)
+        for (int i = 1; !kept.count(a.id); ++i) sit(a, {a.home, i});
     auto home = [&](const Resident& a) { return a.session ? meetingRoom : a.home; };
     for (const auto& a : agents) stay(a, [&](const Seat& at) { return at.room == home(a) && !at.session; });
     for (const auto& a : agents) for (int i = 0; !kept.count(a.id); ++i) sit(a, {home(a), i});

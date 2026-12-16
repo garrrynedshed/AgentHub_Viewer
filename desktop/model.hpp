@@ -28,7 +28,7 @@ struct Session {
 };
 bool workingNow(const Session& x, int64_t now);  // In a turn that is not too quiet to trust.
 struct Event { int64_t time = 0; std::string actor, peer, sharedTask; bool delegation = false; };
-struct Task { std::string id, owner, title, status, role, sharedTask; int64_t tokens = -1; std::string idea, requirement; };
+struct Task { std::string id, owner, title, status, role, sharedTask; int64_t tokens = -1; std::string idea, requirement, evidence; };
 struct Requirement { std::string id, title; bool proven = false; std::string priority, blocker; int score = 0; std::vector<std::string> remaining; };
 struct RecordPart {
     std::string kind, id, text, file, state, note;

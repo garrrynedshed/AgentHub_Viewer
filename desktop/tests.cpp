@@ -240,6 +240,353 @@ static void testCurrentReply() {
     std::cout << "R28 checked 12 min after 5 quiet, Claude resume at 13 after 5, 50/8, 20 min, waits and exclusions\n";
 }
 
+// R29, the floor half: who has a computer, the GitHub status badge, Room options beside the computers, name tags off them, and the Demo label's field.
+#include "desk_targets.hpp"
+static void testComputers() {
+    using office::Seat;
+    auto ownerAt = [](const std::vector<office::DeskTarget>& desks, int room, int index) {
+        for (const auto& d : desks) if (d.seat.room == room && d.seat.index == index) return d.owner;
+        return std::string("no such desk");
+    };
+
+    // GitHub status stands in Operations, connected or not, even from a seat kept from before. A worker called github still takes the desk.
+    {
+        Snapshot s;
+        s.updated = parseTime("2026-01-06T12:00:00Z");
+        s.primary = "F:\\Plant";
+        s.projects.push_back({});
+        s.projects[0].path = s.primary;
+        s.projects[0].git.known = true;
+        office::Layout l;
+        auto people = [&] { return office::residents(s, buildView(s, s.primary, s.updated), l, {}, s.updated); };
+        std::map<std::string, Seat> at;
+        office::seatAgents(at, people(), l, true);
+        CHECK(at.at("github-status").room == 5 && at.at("github-status").index > 0);
+        Session worker;
+        worker.id = "w"; worker.role = "github"; worker.workspace = s.primary; worker.active = true; worker.time = s.updated;
+        s.sessions.push_back(worker);
+        for (const bool fresh : {true, false}) {
+            at = {{"github-status", {5, 0}}};
+            office::seatAgents(at, people(), l, fresh);
+            CHECK(at.at("github-status").room == 5 && at.at("github-status").index > 0 && at.at("github").room == 5 && at.at("github").index == 0);
+            const auto before = at;
+            office::seatAgents(at, people(), l, fresh);
+            CHECK(at == before);
+            const View v = buildView(s, s.primary, s.updated);
+            const auto desk = office::seatPoint(l, 5, 0), standing = office::seatPoint(l, 5, at.at("github-status").index);
+            const auto desks = office::deskTargets(l, v.agents, at, {{"github", {desk, desk}}, {"github-status", {standing, standing}}});
+            CHECK(ownerAt(desks, 5, 0) == "github");
+            CHECK(std::none_of(desks.begin(), desks.end(), [](auto& d) { return d.owner == "github-status"; }));
+        }
+    }
+
+    // A screen lights only for an agent with a session that has arrived at its own chair. Walking, leaving or with a stale seat it stays dark.
+    {
+        office::Layout l(4, 7);
+        CHECK(l.setRoomType(6, office::RoomType::Office));
+        Session session;
+        Git git;
+        Agent a;
+        a.id = "one"; a.name = "One"; a.members = {&session};
+        const auto all = office::deskTargets(l, {}, {}, {});
+        CHECK(all.size() == 11 && std::all_of(all.begin(), all.end(), [](auto& d) { return d.owner.empty(); }));
+        for (const auto& d : all) {
+            const int slot = l.slotFor(d.seat.room);
+            const auto chair = office::seatPoint(l, d.seat.room, d.seat.index);
+            CHECK(chair.x == d.chair.x && chair.y == d.chair.y);
+            office::Walker w{office::seatPoint(l, 4, 0), {-1, -1}};
+            auto mine = [&] { return ownerAt(office::deskTargets(l, {a}, {{a.id, d.seat}}, {{a.id, w}}), d.seat.room, d.seat.index); };
+            CHECK(office::advanceWalker(w, l, slot, chair, 1) && mine().empty());
+            CHECK(!office::advanceWalker(w, l, slot, chair, 10000) && mine() == "one");
+            a.members.clear();
+            CHECK(mine().empty());
+            a.members = {&session};
+            a.git = &git;
+            CHECK(mine().empty());
+            a.git = nullptr;
+            CHECK(ownerAt(office::deskTargets(l, {a}, {{a.id, {d.seat.room, d.seat.index + 1}}}, {{a.id, w}}), d.seat.room, d.seat.index).empty());
+            CHECK(office::advanceWalker(w, l, l.slotFor(4), office::seatPoint(l, 4, 0), 0) && mine().empty());
+        }
+        CHECK(office::deskClick({0, 0, 34 * .65f, 17 * .65f}, .213f).w >= 22 && office::deskClick({0, 0, 34 * .65f, 17 * .65f}, .213f).h >= 22);
+    }
+
+    // Room options never covers a computer: in the top right office of 8 x 4 and 6 x 4 floors at 860 and 1240 wide it moves left along the sign.
+    {
+        for (const auto [cols, rows] : {std::pair{8, 4}, {6, 4}, {4, 3}}) {
+            office::Layout l(4, 7);
+            CHECK(l.setRoomType(6, office::RoomType::Office) && l.setGrid(cols, rows) && l.moveRoom(l.slotFor(6), cols - 1));
+            const int slot = cols - 1;
+            CHECK(l.roomAt(slot) == 6 && l.opensDown(slot));
+            const auto desks = office::deskTargets(l, {}, {}, {});
+            const auto room = l.room(slot);
+            int moved = 0;
+            for (const float k : {.213f, .285f, .347f, .431f, .464f, .625f}) {
+                const float size = std::clamp(28 * k, 15.f, 24.f) / k, usual = room.w - 14 - size, top = room.y + 26 - size / 2;
+                auto covers = [&](float left) {
+                    return std::any_of(desks.begin(), desks.end(), [&](auto& d) {
+                        return room.x + left < d.frame.x + d.frame.w && d.frame.x < room.x + left + size && top < d.frame.y + d.frame.h && d.frame.y < top + size;
+                    });
+                };
+                const float left = office::menuLeft(desks, l, slot, size);
+                CHECK(!covers(left) && left >= 22 && left <= usual);
+                if (!covers(usual)) CHECK(left == usual);
+                moved += left != usual;
+            }
+            CHECK(moved == 3);  // At .213, .285 and .347 the usual place covered the top right computer.
+        }
+        // No free place: it stays where it always was.
+        office::Layout l(4, 7);
+        const auto room = l.room(0);
+        const std::vector<office::DeskTarget> wall{{{0, 0}, {}, {room.x, room.y, room.w, 80}, "one", "One"}};
+        CHECK(office::menuLeft(wall, l, 0, 30) == room.w - 14 - 30);
+    }
+
+    // A name tag takes a free place off the computers, and lies over one only when there is no other place.
+    {
+        office::Layout l(4, 7);
+        CHECK(l.setRoomType(6, office::RoomType::Office));
+        const int slot = l.slotFor(6);
+        const std::vector<office::Sitter> one{{office::seats(l, slot)[0], "Erlang"}};
+        const auto usual = office::placeTags(l, slot, one, .625f, tagWidth)[0];
+        CHECK(!usual.text.empty());
+        const auto moved = office::placeTags(l, slot, one, .625f, tagWidth, {usual.box})[0];
+        CHECK(moved.text == usual.text && !office::overlap(moved.box, usual.box));
+        CHECK(office::placeTags(l, slot, one, .625f, tagWidth, {{-1e4f, -1e4f, 1e4f, 1e4f}})[0] == usual);
+        // A full office keeps every tag at both sizes, and the computers keep theirs clear where they can.
+        const std::vector<std::string> names{"Erlang", "Peirce", "Student", "Programmer"};
+        for (const float k : {.625f, 500 / 1160.f}) {
+            std::vector<office::Sitter> four;
+            std::vector<office::Box> computers;
+            for (const auto& d : office::deskTargets(l, {}, {}, {})) if (d.seat.room == 6) {
+                four.push_back({d.chair, names[four.size()]});
+                computers.push_back({d.frame.x * k, d.frame.y * k, (d.frame.x + d.frame.w) * k, (d.frame.y + d.frame.h) * k});
+            }
+            auto over = [&](const std::vector<office::Tag>& tags, size_t& shown) {
+                size_t n = 0;
+                shown = 0;
+                for (const auto& t : tags) if (!t.text.empty()) {
+                    ++shown;
+                    n += std::any_of(computers.begin(), computers.end(), [&](auto& c) { return office::overlap(t.box, c); });
+                }
+                return n;
+            };
+            size_t before = 0, after = 0;
+            const size_t overBefore = over(office::placeTags(l, slot, four, k, tagWidth), before);
+            CHECK(over(office::placeTags(l, slot, four, k, tagWidth, computers), after) <= overBefore && after == before && after == 4);
+        }
+    }
+
+    // The task's evidence reaches the viewer, where the Demo label is read.
+    const auto withDemo = readSnapshot(R"json({"primaryWorkspace":"F:\\Plant","portfolio":[{"path":"F:\\Plant","tasks":[
+      {"id":"shift","owner":"Rowan","title":"Shift preview","status":"in progress","evidence":"Demo: design/shift/index.html"},{"id":"none","owner":"Jules","title":"Other","status":"complete"}]}]})json");
+    CHECK(withDemo.projects.size() == 1 && withDemo.projects[0].tasks.size() == 2);
+    if (withDemo.projects.size() == 1 && withDemo.projects[0].tasks.size() == 2) {
+        CHECK(withDemo.projects[0].tasks[0].evidence == "Demo: design/shift/index.html" && withDemo.projects[0].tasks[1].evidence.empty());
+        const auto tasks = buildView(withDemo, "F:\\Plant", 0).tasks;
+        CHECK(tasks.size() == 2 && tasks[0].evidence == "Demo: design/shift/index.html");
+    }
+}
+
+// R29, the monitor half: which demo, what the monitor says about it, the page at the click and its picture.
+// Made-up records and files in a new folder under %TEMP%. Wording: design/click-a-computer/notes.md, States.
+#include "demo_monitor.hpp"
+#include "demo_test_files.hpp"
+static void testDemos() {
+    namespace fs = std::filesystem;
+    using namespace demo;
+    namespace made = demo::testing;
+    using std::string;
+    // The label reader, as in the mockup and Peirce's cases.
+    CHECK(recordedDemo("Demo: design/a/mockup.html. No product code.") == "design/a/mockup.html");
+    CHECK(recordedDemo("Demo: prototypes/b/check.ps1; 4 passed") == "prototypes/b/check.ps1");
+    CHECK(recordedDemo("MyDemo: a.html, Demo: b.html") == "b.html");
+    CHECK(recordedDemo("Demo: first.html... Demo: second.html") == "first.html");
+    CHECK(!recordedDemo("demo: a.html").data() && !recordedDemo("Demo:a.html").data() && !recordedDemo("no label").data());
+
+    const fs::path home = fs::temp_directory_path() / ("agenthub-monitor-test-" + std::to_string(GetCurrentProcessId())), app = home / "App", outside = home / "outside";
+    fs::remove_all(home);
+    made::put(app / "design/shift/index.html", "<title>Blue shift</title>", 10);
+    made::put(app / "design/shift/index.png", made::png(4, 2, 10, 20, 30), 20);
+    made::put(app / "design/old/index.html", "<title>Old</title>", 5);
+    made::put(app / "design/newest/index.html", "<title>Newest</title>", 30);
+    made::put(app / "prototypes/pump/check.ps1", "# never run", 15);
+    made::put(app / "notes.txt", "not a demo", 15);
+    fs::create_directories(outside);
+    made::put(outside / "away.html", "elsewhere", 40);
+
+    const int64_t at = parseTime("2026-12-14T14:32:00Z");
+    Session maker;
+    maker.id = "s1"; maker.role = "designer"; maker.workspace = app.string(); maker.provider = "claude"; maker.active = true; maker.time = at - 60000;
+    maker.task = "Check pump order"; maker.action = "Reading the schedule";
+    Agent a;
+    a.id = "designer"; a.name = "Designer"; a.members = {&maker}; a.working = {&maker};
+    View v;
+    v.workspace = app.string(); v.fresh = true; v.agents = {a};
+    auto task = [](string id, string owner, string status, string evidence) { Task t; t.id = id; t.owner = owner; t.title = "Task " + id; t.status = status; t.evidence = evidence; return t; };
+    auto pick = [&](bool paused = false, bool problem = false) { return selectDemo(v, "designer", at, paused, problem); };
+    const string asOf = "Dec 14, 9:32 AM";
+
+    // Current: an in-progress task, and an agent working. Green only while live.
+    v.tasks = {task("shift", "Designer", "in progress", "Demo: design/shift/index.html")};
+    auto s = pick();
+    CHECK(s.kind == Kind::Page && s.timing == Timing::Current && s.busy && s.taskId == "shift" && s.title == "Task shift");
+    CHECK(frameLabel(s, Feed::Live, asOf) == "Current demo" && labelLive(s, Feed::Live) && frameReason(s) == "Its task is in progress.");
+    CHECK(stepsName(s, Feed::Live) == "live steps" && feedBand(Feed::Live, asOf).empty() && kindName(s.kind) == "Web page");
+    CHECK(unixMs(s.changed) > 0 && screenHeading(s, Feed::Live, PictureView::Shown).empty());
+    v.tasks[0].status = "active";  // The primary dashboard's word for it.
+    CHECK(pick().timing == Timing::Current);
+    // Paused or disconnected: the label keeps "Current", with the time, and is not green.
+    CHECK(feedNow(true, true, false, at) == Feed::Paused && feedNow(false, false, false, at) == Feed::Disconnected &&
+          feedNow(false, true, true, at) == Feed::Disconnected && feedNow(false, true, false, at) == Feed::Live);
+    CHECK(frameLabel(s, Feed::Paused, asOf) == "Current demo as of " + asOf && !labelLive(s, Feed::Paused) && stepsName(s, Feed::Paused) == "last recorded steps");
+    CHECK(feedBand(Feed::Paused, asOf) == "Updates paused. This is from " + asOf + " and may have changed.");
+    CHECK(feedBand(Feed::Disconnected, asOf) == "Disconnected. This is from " + asOf + " and may have changed.");
+    CHECK(pick(true).timing == Timing::CurrentAsOf && pick(false, true).timing == Timing::CurrentAsOf);
+
+    // Waiting for the customer counts as busy. Not working: Latest, and why.
+    v.agents[0].working.clear();
+    v.agents[0].requests = {&maker};
+    CHECK(pick().timing == Timing::Current);
+    v.agents[0].requests.clear();
+    s = pick();
+    CHECK(s.timing == Timing::LatestAgentIdle && !s.busy && frameLabel(s, Feed::Live, asOf) == "Latest demo" && !labelLive(s, Feed::Live));
+    CHECK(frameReason(s) == "Its task is still open, but the agent is not working." && stepsName(s, Feed::Live) == "last recorded steps");
+    v.agents[0].working = {&maker};
+    v.tasks[0].status = "complete";
+    s = pick();
+    CHECK(s.timing == Timing::LatestTaskNotInProgress && frameReason(s) == "Its task is not in progress." && frameLabel(s, Feed::Live, asOf) == "Latest demo");
+    v.tasks[0].status = "assigned";
+    CHECK(pick().timing == Timing::LatestTaskNotInProgress);
+
+    // Disconnected: working is cleared, so the last snapshot decides. A quiet Claude turn counts for 15 minutes, Codex for two.
+    v.fresh = false;
+    v.agents[0].working.clear();
+    v.tasks[0].status = "in progress";
+    maker.time = at - 10 * 60000;
+    CHECK(pick().timing == Timing::CurrentAsOf && pick().busy);
+    maker.provider = "codex";
+    CHECK(pick().timing == Timing::LatestAgentIdle);
+    maker.provider = "claude"; maker.time = at - 16 * 60000;
+    CHECK(pick().timing == Timing::LatestAgentIdle);
+    maker.time = at - 60000;
+    v.fresh = true;
+    v.agents[0].working = {&maker};
+
+    // Several labels: a current one first, then the file that changed last, skipping files that are not there.
+    v.tasks = {task("old", "designer", "complete", "Demo: design/old/index.html"), task("newest", "Designer", "complete", "Demo: design/newest/index.html"),
+               task("shift", "Designer", "in progress", "Demo: design/shift/index.html"), task("gone", "Designer", "in progress", "Demo: design/gone/index.html")};
+    CHECK(pick().taskId == "shift");
+    v.tasks[2].status = "complete";
+    CHECK(pick().taskId == "newest");
+    v.tasks[1].owner = "Programmer";  // Another agent's task.
+    CHECK(pick().taskId == "shift");
+
+    // No label, a label that leads nowhere, and labels that point outside the app or at other kinds of file.
+    v.tasks = {task("none", "Designer", "in progress", "Mockup reviewed.")};
+    s = pick();
+    CHECK(s.kind == Kind::NoRecord && s.timing == Timing::None && screenHeading(s, Feed::Live, PictureView::Waiting) == "No demo recorded. These are its live steps.");
+    CHECK(screenHeading(s, Feed::Paused, PictureView::Waiting) == "No demo recorded. These are its last recorded steps.");
+    for (const char* bad : {"Demo: design/gone/index.html", "Demo: ../outside/away.html", "Demo: design/../../outside/away.html", "Demo: notes.txt",
+                            "Demo: C:/Windows/win.ini", "Demo: design/shift/ (index.html)", "Demo: https://example.com/a.html"}) {
+        v.tasks = {task("bad", "Designer", "in progress", bad)};
+        s = pick();
+        CHECK(s.kind == Kind::NotFound && s.pageRecord.empty() && !pageAtUse(v, s));
+        CHECK(screenHeading(s, Feed::Live, PictureView::Waiting) == "Demo not found. These are its live steps.");
+    }
+
+    // A test program: never opened or run. Question and result, without the record labels.
+    v.tasks = {task("pump", "Designer", "complete", "Demo: prototypes/pump/check.ps1. Question: Does blue run first? Brief: briefs/R29.md. Yes, 6 checks passed.")};
+    s = pick();
+    CHECK(s.kind == Kind::TestProgram && s.pageRecord.empty() && !pageAtUse(v, s) && kindName(s.kind) == "Test program");
+    CHECK(s.question == "Does blue run first?" && s.result == "Yes, 6 checks passed.");
+    CHECK(screenHeading(s, Feed::Live, PictureView::Waiting) == "This demo is a test program. It has no picture and nothing to open.");
+    v.tasks[0].evidence = "Demo: prototypes/pump/check.ps1. Brief: briefs/R29.md.";
+    s = pick();
+    CHECK(s.question.empty() && s.result.empty() && s.title == "Task pump");  // "What it is for" and the title; "No result recorded yet."
+
+    // GitHub status and an agent without a session have no computer, and nothing is chosen for them.
+    Git repo;
+    Agent status;
+    status.id = "github-status"; status.git = &repo;
+    CHECK(!hasComputer(status) && hasComputer(v.agents[0]));
+    Agent empty;
+    empty.id = "student";
+    CHECK(!hasComputer(empty));
+    v.agents.push_back(status);
+    CHECK(selectDemo(v, "github-status", at, false).kind == Kind::NoRecord);
+    v.agents.pop_back();
+
+    // The page at the click: rechecked every time, only this app's web page, only while the label still says so.
+    v.tasks = {task("shift", "Designer", "in progress", "Demo: design/shift/index.html")};
+    s = pick();
+    {
+        const auto page = pageAtUse(v, s);
+        CHECK(page && page.path.ends_with(L"design\\shift\\index.html") && fs::equivalent(page.path, app / "design/shift/index.html"));
+    }
+    v.tasks[0].evidence = "Demo: design/newest/index.html";
+    CHECK(!pageAtUse(v, s));  // The label changed after the monitor opened.
+    v.tasks[0].evidence = "Demo: design/shift/index.html";
+    v.tasks[0].owner = "Programmer";
+    CHECK(!pageAtUse(v, s));
+    v.tasks[0].owner = "Designer";
+    View elsewhere = v;
+    elsewhere.workspace = (outside).string();
+    CHECK(!pageAtUse(elsewhere, s) && pageAtUse(v, s));
+    CHECK(CreateHardLinkW((outside / "linked.html").c_str(), (app / "design/shift/index.html").c_str(), nullptr));
+    CHECK(!pageAtUse(v, s));  // A second name outside the app.
+    fs::remove(outside / "linked.html");
+    CHECK(pageAtUse(v, s));
+
+    // A junction to a folder outside the app, from the start and put in place after the page was shown.
+    auto junction = [](const fs::path& link, const fs::path& to) { return std::system(("mklink /J \"" + link.string() + "\" \"" + to.string() + "\" >nul").c_str()) == 0; };
+    made::put(outside / "index.html", "elsewhere", 40);
+    CHECK(junction(app / "jump", outside) && fs::exists(app / "jump/away.html"));
+    v.tasks[0].evidence = "Demo: jump/away.html";
+    CHECK(pick().kind == Kind::NotFound);
+    v.tasks[0].evidence = "Demo: design/shift/index.html";
+    fs::rename(app / "design/shift", app / "design/kept");
+    CHECK(junction(app / "design/shift", outside) && fs::exists(app / "design/shift/index.html") && !pageAtUse(v, s));
+    CHECK(RemoveDirectoryW((app / "jump").c_str()) && RemoveDirectoryW((app / "design/shift").c_str()));  // The links only.
+    fs::rename(app / "design/kept", app / "design/shift");
+    CHECK(pageAtUse(v, s));
+
+    // Its picture: same name beside the page. Older, missing and unreadable each say so, and the page still opens.
+    CHECK(pictureAtUse(v, s).state == PictureState::Ready);
+    PictureReader reader;
+    auto decode = [&](UINT w, UINT h) {
+        auto checked = pictureAtUse(v, s);
+        std::optional<DecodedPicture> got;
+        if (!reader.start(checked.source.get(), checked.pageChanged, w, h)) return got;
+        for (int i = 0; i < 300 && !got; ++i) if (!(got = reader.poll())) Sleep(10);
+        return got;
+    };
+    auto pic = decode(100, 100);
+    CHECK(pic && pic->state == PictureStatus::Ready && pic->width == 4 && pic->height == 2 && pic->pixels.size() == 32);
+    if (pic && pic->pixels.size() == 32) CHECK(pic->pixels[0] == 30 && pic->pixels[1] == 20 && pic->pixels[2] == 10 && pic->pixels[3] == 255);  // BGRA
+    pic = decode(2, 2);  // Fitted into the box, never enlarged.
+    CHECK(pic && pic->width == 2 && pic->height == 1);
+    made::put(app / "design/shift/index.png", made::png(4, 2, 10, 20, 30), 1);
+    CHECK(pictureAtUse(v, s).state == PictureState::Older);
+    pic = decode(100, 100);
+    CHECK(pic && pic->state == PictureStatus::Older && unixMs(pic->written) < unixMs(s.changed));
+    CHECK(olderNote("Dec 12, 4:10 PM") == "The demo changed after this picture was taken on Dec 12, 4:10 PM. Open demo shows the newest.");
+    auto broken = made::png(4, 2, 10, 20, 30);
+    broken[broken.size() - 20] ^= 1;  // In the compressed data, so its CRC no longer matches.
+    made::put(app / "design/shift/index.png", broken, 20);
+    pic = decode(100, 100);
+    CHECK(pic && pic->state == PictureStatus::Unreadable && pic->pixels.empty() && pageAtUse(v, s));
+    CHECK(screenHeading(s, Feed::Live, PictureView::Unreadable) == "The picture of this demo can\xE2\x80\x99t be read. Open demo still works.");
+    fs::remove(app / "design/shift/index.png");
+    CHECK(pictureAtUse(v, s).state == PictureState::Missing && pageAtUse(v, s));
+    CHECK(screenHeading(s, Feed::Live, PictureView::Missing) == "There is no picture of this demo. Open demo still works.");
+    fs::remove(app / "design/shift/index.html");
+    CHECK(!pageAtUse(v, s) && pictureAtUse(v, s).state == PictureState::PageUnavailable && pick().kind == Kind::NotFound);
+    CHECK(string(notOpened) == "Not opened. The file is missing, or it is not a web page in this app\xE2\x80\x99s folder.");
+    reader.clear();
+    while (reader.pending()) { reader.poll(); Sleep(5); }
+    fs::remove_all(home);
+}
+
 int main(int argc, char** argv) {
     testCurrentReply();
     const auto taskLabels = readSnapshot(R"json({"agents":[
@@ -1601,6 +1948,8 @@ int main(int argc, char** argv) {
     }
     testFind();
     floorTests();
+    testComputers();
+    testDemos();
     std::cout << (failures ? "Tests failed\n" : "All tests passed\n");
     return failures != 0;
 }

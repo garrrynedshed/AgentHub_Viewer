@@ -183,7 +183,7 @@ Snapshot readSnapshot(const string& file) {
         project.requirements = readRequirements((*p)["requirements"]);
         project.hasLedger = (*p)["hasLedger"].truthy();
         for (auto* t : (*p)["tasks"].items())
-            project.tasks.push_back({(*t)["id"].str(), (*t)["owner"].str(), (*t)["title"].str(), (*t)["status"].str(), (*t)["role"].str(), (*t)["sharedTask"].str(), whole((*t)["tokensUsed"]), (*t)["handoff"]["idea"].str(), (*t)["handoff"]["requirement"].str()});
+            project.tasks.push_back({(*t)["id"].str(), (*t)["owner"].str(), (*t)["title"].str(), (*t)["status"].str(), (*t)["role"].str(), (*t)["sharedTask"].str(), whole((*t)["tokensUsed"]), (*t)["handoff"]["idea"].str(), (*t)["handoff"]["requirement"].str(), (*t)["evidence"].str()});
         const Json& g = (*p)["git"];
         if (g.type == Json::Object)
             project.git = {true, g["branch"].str(), g["status"].str(), g["changes"].type == Json::Number ? int(g["changes"].number) : -1, parseTime(g["checked"].str())};

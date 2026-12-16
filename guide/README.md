@@ -18,6 +18,7 @@ The app starts the watcher that reads your local Codex and Claude Code sessions.
 
 - **Workspaces:** each card along the top is a project. Click one to see its agents. The last two cards, **Ideas** and **Promotions**, open those pages of the task board.
 - **Floor plan:** each square is an agent role, in its own office or the room that matches its job. Agents that are working together move to the meeting room, unless they have their own office. Point at a square for a summary, or click it for details. A name tag beside a square shows who it is, shortened if needed. Tags that don't fit in a crowded room or a small window are left out, so point at the square for the name.
+- **Computers:** a lit screen means an agent is sitting there. Point at it to see whose it is, and click it to open that agent's computer: what it is working on, its latest step, and a picture of its demo with its kind and date. **Open demo** opens the page in your web browser. It says **Current demo** only when the demo's task is in progress and the agent is working or waiting for you. Otherwise it says **Latest demo**. A test program shows its question and result instead of a picture. With no demo, you see the agent's steps. For an agent without a desk, press `C` or click **Open computer** in Details. `Esc` closes it and returns to the same agent.
 - **Agents:** the list shows each role's status and when it was last active. A green dot means working, amber means collaborating or waiting for you, and gray means inactive.
 - **Details:** the panel at the lower right shows current work, the skills a Codex agent loaded, who a Codex session delegated work to, and completed turns. Click a turn to read its result.
 - **Current reply** — Select an agent and read its session in Details. A verified Codex start shows how long the current reply has been open, including any confirmed wait for your answer. The line can include quiet time. A longer reply alone says nothing about whether an agent needs help. Claude helpers and uncertain starts say “Start of this reply not recorded.” Leads can be waiting for helpers, so their time is hidden. Waiting, finished, paused and disconnected sessions show no timer.
@@ -231,13 +232,15 @@ The Project Manager scores each requirement out of 100. Each check earns all of 
 | --- | --- | --- |
 | `M` | Open Management | Return to Live office |
 | `L` | Switch between Floor plan and Live work | |
+| `C` | Open the selected agent's computer | |
+| `Enter` | On an open computer: Open demo | |
 | `S` | Open Agent Studio | Open Agent Studio |
 | `Ctrl+F` | Open Find | Open Find |
 | `1` to `9` | Choose a workspace | Choose a page (`1` to `7`) |
 | Left and Right | | Agent stats: Today or Previous session |
-| `Esc` | Close the task board or org chart, or stop placing or moving a room | Return to Live office |
-| Up and Down | Choose an agent | Scroll |
-| Page Up and Page Down | | Scroll faster |
+| `Esc` | Close a computer, the task board or org chart, or stop placing or moving a room | Return to Live office |
+| Up and Down | Choose an agent, or scroll an open computer | Scroll |
+| Page Up and Page Down | Scroll an open computer faster | Scroll faster |
 
 In Agent Studio, `Tab` or Up and Down move between controls, `Enter` selects, `Ctrl+S` saves the badge, Page Up and Page Down scroll the skills, and `Esc` returns to Live office.
 

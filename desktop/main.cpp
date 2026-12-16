@@ -16,7 +16,11 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <set>
+#include "demo_monitor.hpp"
+#include "demo_picture.hpp"
+#include "desk_targets.hpp"
 #include "find.hpp"
 #include "live.hpp"
 #include "lounge.hpp"
@@ -104,6 +108,7 @@ static int draggedSlot = -1;
 static POINT dragOrigin{};
 static Point floorOrigin{}, roomGrab{};
 static float floorScale = 1.f, dragScale = 1.f;
+static vector<office::DeskTarget> shownDesks;  // R29: this frame's computers. An empty owner is a dark screen.
 static ULONGLONG roomLiftStarted = 0;
 static bool draggingRoom = false;
 static bool placingOffices = false;
@@ -134,6 +139,13 @@ static bool showing = false;
 static const char* const tip = "Find an agent, task, requirement or idea (Ctrl+F)";
 static void land(const string& key, D2D1_RECT_F row, const Row* r = nullptr, D2D1_RECT_F body = {});
 }
+namespace computer {  // R29: an agent's monitor (monitor.inl). It covers the page, so Live office is underneath.
+static bool showing = false;
+static void open(const string& id);
+static void close();
+static void refresh();
+static const Session* session();
+}
 
 static ID2D1Factory* factory;
 static IDWriteFactory* writer;
@@ -162,8 +174,8 @@ static string taskSkills(const Session& session) {
     return result.empty() ? "No skill activity recorded for this turn" : "Skills loaded or read this turn · " + result;
 }
 static void followLive() {
-    if (!showLive || showManagement) return;
-    if (const Session* s = liveSession()) liveGrew |= live.follow(*s);
+    if ((!showLive && !computer::showing) || showManagement) return;  // R29: the monitor shows the steps too.
+    if (const Session* s = computer::showing ? computer::session() : liveSession()) liveGrew |= live.follow(*s);
 }
 static office::SavedFloor& floorOf(const string& app) {
     const auto [found, first] = floors.try_emplace(appKey(app));
@@ -219,6 +231,7 @@ static void rebuild() {
     if (!connected) markers.clear();  // The viewer just started: nobody walks to where they already were.
     connected |= view.fresh;
     followLive();
+    computer::refresh();
     rebuildStats();
     redraw();
 }
@@ -572,7 +585,8 @@ static void chair(float x, float y, UINT c = 0x667a99) {
 }
 static void desk(float x, float y, UINT screen) {
     px(x+4, y+6, 94, 38, 0x17212d); px(x, y, 94, 39, 0x9a7464); px(x, y, 94, 4, 0xc39a81); px(x+3, y+34, 88, 3, 0x6d554f);
-    px(x+29, y+4, 34, 17, 0x182331); px(x+32, y+6, 28, 11, 0x2b465b); px(x+35, y+9, 19, 2, screen); px(x+35, y+13, 12, 1, screen);
+    px(x+29, y+4, 34, 17, 0x182331);
+    if (screen) { px(x+32, y+6, 28, 11, 0x2b465b); px(x+35, y+9, 19, 2, screen); px(x+35, y+13, 12, 1, screen); }  // R29: 0 is a dark screen.
     px(x+43, y+21, 7, 4, 0x232c38); px(x+35, y+28, 22, 3, 0xd2c0ae); px(x+76, y+11, 9, 11, 0xd2b78f); px(x+79, y+13, 4, 1, 0x9f816d);
     chair(x+37, y+45);
 }
@@ -640,18 +654,25 @@ static void drawFurniture(int slot, const office::Room& r) {
     mirror(!officeLayout().opensDown(slot));
     if (officeLayout().roomAt(slot) == 0) px(x+27, y+48, 126, 98, 0x3b4c63);
     if (type == office::RoomType::Office) px(x+104, y+45, 34, 117, 0x3e5669);
+    int deskIndex = 0;
     for (const auto& item : office::roomItems(officeLayout(), slot)) {
         mirror(item.flipped);
         const float ix = x + item.x, iy = y + item.y;
+        // R29: a screen is lit only while an agent with a computer sits at it. Desks are numbered like deskTargets numbers them.
+        UINT screen = 0;
+        if (item.piece == office::Piece::Desk || item.piece == office::Piece::CompactDesk) {
+            const office::Seat seat{officeLayout().roomAt(slot), deskIndex++};
+            if (std::any_of(shownDesks.begin(), shownDesks.end(), [&](auto& d) { return d.seat == seat && !d.owner.empty(); })) screen = item.color;
+        }
         switch (item.piece) {
-            case office::Piece::Desk: desk(ix, iy, item.color); break;
+            case office::Piece::Desk: desk(ix, iy, screen); break;
             case office::Piece::CompactDesk: {
                 D2D1::Matrix3x2F roomTransform;
                 target->GetTransform(&roomTransform);
                 const float k = office::compactDeskScale;
                 target->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
                                      D2D1::Matrix3x2F::Translation(ix, iy) * roomTransform);
-                desk(0, 0, item.color);
+                desk(0, 0, screen);
                 break;
             }
             case office::Piece::Shelf: shelf(ix, iy); break;
@@ -685,6 +706,8 @@ static UINT wallColor(int id) {
     return id < office::roleRooms ? palette.roleWalls[id] : palette.customWalls[int(officeLayout().roomType(id))];
 }
 
+// Room options, in pixels.
+static float menuSize() { return std::clamp(28.f * floorScale, 15.f, 24.f); }
 // A name in a 22 unit high bar, as big on screen as it has always been, within reason.
 static float signSize() { return std::clamp(8.5f / floorScale, 11.f, 14.f); }
 static void sign(const string& s, float x, float y, float w, UINT c) {
@@ -707,7 +730,8 @@ static void drawRoom(int slot, const office::Room& r) {
     const float door = officeLayout().opensDown(slot) ? r.y + r.h - 6 : r.y, left = r.x + (r.w - office::hallWidth) / 2;
     px(left, door, office::hallWidth, 6, palette.doorway); px(left, door+2, office::hallWidth, 2, palette.threshold);
     px(r.x+13, r.y+15, r.w-26, 22, palette.label); px(r.x+13, r.y+15, 3, 22, wall);
-    const float w = r.w - 40 - (id >= office::roleRooms ? std::clamp(28.f, 15 / floorScale, 24 / floorScale) : id == office::meetingRoom ? 48 : 0);  // Up to the menu or the wall TV.
+    // Up to the menu, which R29 can move left off a computer, or the wall TV.
+    const float w = id >= office::roleRooms ? office::menuLeft(shownDesks, officeLayout(), slot, menuSize() / floorScale) - 26 : r.w - 40 - (id == office::meetingRoom ? 48 : 0);
     const auto session = sessionIn(id);
     const auto letters = size_t(w / (.5498f * signSize()));
     const auto name = office::floorSign(officeLayout(), id, officeRecords[shownFloor]);
@@ -806,6 +830,10 @@ static float tagWidth(const string& s) {
     return at->second;
 }
 
+#include "desk_hits.inl"
+// R29: a click on the computer of an agent at its desk, C, or Open computer in its details.
+static void openComputer(const string& id) { computer::open(id); }
+
 static bool drawMap(D2D1_RECT_F r) {
     const float w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0) return false;
@@ -824,6 +852,23 @@ static bool drawMap(D2D1_RECT_F r) {
         if (!placingOffices && officeLayout().roomAt(slot) < 0 && officeLayout().count < office::maxRooms)
             hit(bounds, [slot] { addRoom(slot); }, "Add a room in this cell");
     }
+    // Every marker moves once before anything is drawn, so a screen lights only when its agent has arrived.
+    static ULONGLONG walked = 0;
+    const auto now = GetTickCount64();
+    const float distance = .28f * float(std::min<ULONGLONG>(50, now - walked));
+    walked = now;
+    vector<const Agent*> walking;
+    std::map<int, std::map<int, const Agent*>> seated;  // By room and seat, walking there or not.
+    for (auto& a : view.agents) {
+        const auto& seat = seatOf(a);
+        if (seat.room == heldRoom) continue;
+        const Point goal = office::seatPoint(officeLayout(), seat.room, seat.index);
+        auto& walk = markers.try_emplace(a.id, office::Walker{goal, goal}).first->second;
+        seated[seat.room][seat.index] = &a;
+        if (advanceWalker(walk, officeLayout(), officeLayout().slotFor(seat.room), goal, distance)) walking.push_back(&a);
+    }
+    shownDesks = office::deskTargets(officeLayout(), view.agents, seats[view.workspace], markers);
+
     beginScroll(floorScroll, r);
     fill(r, floorPalette().background, 6);
     target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -881,38 +926,33 @@ static bool drawMap(D2D1_RECT_F r) {
         if (hasOutline && boxStart >= 0) outline(selection, Accent, 5);
     }
 
+    const size_t firstMenu = hits.size();
     if (!placingOffices && !draggingRoom) for (const auto& [slot, bounds] : floorCells) {
         if (!officeLayout().canDeleteRoom(slot)) continue;
         const auto cell = officeLayout().room(slot);
-        const float size = std::clamp(28.f * k, 15.f, 24.f);
-        const auto menu = box(bounds.right - 14*k - size, oy + (cell.y + 26)*k - size/2, size, size);
+        const float size = menuSize();
+        const auto menu = box(ox + (cell.x + office::menuLeft(shownDesks, officeLayout(), slot, size / k))*k, oy + (cell.y + 26)*k - size/2, size, size);
         if (menu.bottom <= bounds.top || menu.top >= bounds.bottom) continue;
         fill(menu, hovered(menu) ? Raised : 0x222b3c, 4);
         const float cx = menu.left + size/2, cy = menu.top + size/2;
         for (float dx : {-4.5f, 0.f, 4.5f}) dot(cx + dx, cy, 1.25f, Text);
         hit(menu, [slot, menu] { roomOptions(slot, menu.left, menu.bottom); }, "Room options", &bounds);
     }
+    const size_t firstBadge = hits.size();
 
-    static ULONGLONG walked = 0;
-    const auto now = GetTickCount64();
-    const float distance = .28f * float(std::min<ULONGLONG>(50, now - walked));
-    walked = now;
+    // R29: over a computer or a dark screen a badge's invisible margin loses, so only its drawn tile may light up.
+    const bool overComputer = !placingOffices && !draggingRoom && std::any_of(shownDesks.begin(), shownDesks.end(), [&](const office::DeskTarget& d) {
+        const auto c = d.owner.empty() ? office::Room{d.frame.x*k, d.frame.y*k, d.frame.w*k, d.frame.h*k} : office::deskClick(d.frame, k);
+        return hovered(box(ox + c.x, oy + c.y, c.w, c.h));
+    });
     auto badge = [&](const Agent& a) {
         const Point p = markers.at(a.id).position;
-        const auto m = drawFloorBadge(a, ox + p.x*k, oy + p.y*k, k, true);
+        const float half = office::iconHalf(k);
+        const auto m = drawFloorBadge(a, ox + p.x*k, oy + p.y*k, k, !overComputer || hovered(box(ox + p.x*k - half, oy + p.y*k - half, 2*half, 2*half)));
         hit(m, [id = a.id] { pickAgent(id); }, tipFor(a), &r);
     };
-    vector<const Agent*> walking;
-    std::map<int, std::map<int, const Agent*>> seated;  // By room and seat, walking there or not.
-    for (auto& a : view.agents) {
-        const auto& seat = seatOf(a);
-        if (seat.room == heldRoom) continue;
-        const Point goal = office::seatPoint(officeLayout(), seat.room, seat.index);
-        auto& walk = markers.try_emplace(a.id, office::Walker{goal, goal}).first->second;
-        seated[seat.room][seat.index] = &a;
-        if (advanceWalker(walk, officeLayout(), officeLayout().slotFor(seat.room), goal, distance)) walking.push_back(&a);
-        else badge(a);
-    }
+    for (auto& a : view.agents) if (seatOf(a).room != heldRoom && !std::count(walking.begin(), walking.end(), &a)) badge(a);
+    auto pixels = [&](const office::Room& f) { return office::Box{ox + f.x*k, oy + f.y*k, ox + (f.x + f.w)*k, oy + (f.y + f.h)*k}; };
 
     // The selected agent's bigger label. Its place is needed first, because the tags under it are hidden.
     string label;
@@ -927,13 +967,24 @@ static bool drawMap(D2D1_RECT_F r) {
         const bool onSign = walk.next >= walk.path.size() && y < oy + (officeLayout().room(officeLayout().slotFor(seatOf(*a).room)).y + 37) * k;
         if (onSign || oy + p.y*k < r.top || oy + p.y*k > r.bottom || w <= 6) label.clear();
         labelBox = box(x, y, w, 21);
+        // R29: never over the agent's own computer. Its name tag shows instead.
+        for (const auto& d : shownDesks)
+            if (d.owner == a->id && office::overlap({labelBox.left, labelBox.top, labelBox.right, labelBox.bottom}, pixels(d.frame))) label.clear();
     }
 
     // Name tags go over the seated badges and under the walking ones. They take no clicks.
     for (const auto& [room, agents] : seated) {
         vector<office::Sitter> sitters;
         for (const auto& [index, a] : agents) sitters.push_back({markers.at(a->id).goal, office::tagName(*a)});
-        const auto tags = office::placeTags(officeLayout(), officeLayout().slotFor(room), sitters, k, tagWidth);
+        // R29: off the computers of the agents seated here, by seat, so no tag moves while someone walks.
+        vector<office::Box> computers;
+        for (const auto& d : shownDesks) {
+            const auto at = d.seat.room == room ? agents.find(d.seat.index) : agents.end();
+            if (at == agents.end() || at->second->git || at->second->members.empty()) continue;
+            const auto b = pixels(d.frame);
+            computers.push_back({b.l - ox, b.t - oy, b.r - ox, b.b - oy});
+        }
+        const auto tags = office::placeTags(officeLayout(), officeLayout().slotFor(room), sitters, k, tagWidth, computers);
         auto tag = tags.begin();
         for (const auto& [index, a] : agents) {
             const auto& [b, name] = *tag++;
@@ -957,12 +1008,35 @@ static bool drawMap(D2D1_RECT_F r) {
         }
         badge(*a);
     }
+    const auto* pointed = registerDeskHits(shownDesks, firstMenu, firstBadge, openComputer);
     if (!label.empty()) {
         fill(labelBox, Bg, 5);
         text(label, labelBox.left + 3, labelBox.top + 2, labelBox.right - labelBox.left - 6, Bold, Text, false, true);
     }
+    if (pointed) highlightComputer(*pointed);
     endScroll(floorScroll, 0);  // The floor always fits.
     return !walking.empty();
+}
+
+// Live work's rows: their height at this width, remembered between paints.
+static Font stepFont(const Step& t) { return t.kind == Step::Say || t.kind == Step::State ? Body : Code; }
+static float stepsHeight(float inner) {
+    float total = 0;
+    for (auto& t : live.steps) {
+        if (t.width != inner) { t.width = inner; t.height = 24 + (t.detail.empty() ? 0 : measure(t.detail, stepFont(t), inner).height + 6); }
+        total += t.height;
+    }
+    return total;
+}
+// Newest first from y, skipping rows outside `area`. Live work and the R29 monitor both draw them.
+static void drawSteps(float x, float y, float inner, const D2D1_RECT_F& area) {
+    for (auto t = live.steps.rbegin(); t != live.steps.rend(); y += t->height, ++t) {
+        if (y + t->height < area.top || y > area.bottom) continue;
+        UINT c = t->kind == Step::Say ? Accent : t->kind == Step::Tool ? 0x89c9f0 : t->kind == Step::Error ? Red : Muted;
+        text(localTime(t->time, true), x, y, 84, Small, Muted);
+        text(t->title, x + 88, y, inner, Bold, c);
+        if (!t->detail.empty()) text(t->detail, x + 88, y + 19, inner, stepFont(*t), t->kind == Step::Say || t->kind == Step::Tool ? Text : t->kind == Step::Error ? Red : Muted, true);
+    }
 }
 
 // What the selected agent is doing, newest first.
@@ -1003,26 +1077,16 @@ static void drawLive(D2D1_RECT_F r) {
     float before = liveScroll.content;
     beginScroll(liveScroll, area);
     const float inner = w - 92;
-    auto font = [](const Step& t) { return t.kind == Step::Say || t.kind == Step::State ? Body : Code; };
-    float total = 8;
-    for (auto& t : live.steps) {
-        if (t.width != inner) { t.width = inner; t.height = 24 + (t.detail.empty() ? 0 : measure(t.detail, font(t), inner).height + 6); }
-        total += t.height;
-    }
+    const float total = 8 + stepsHeight(inner);
     // Keep the reader's place when new steps arrive above it.
     if (liveGrew && liveScroll.y > 0) liveScroll.y = std::max(0.f, liveScroll.y + total - before);
     liveGrew = false;
     y = area.top + 8 - liveScroll.y;
-    for (auto t = live.steps.rbegin(); t != live.steps.rend(); y += t->height, ++t) {
-        if (y + t->height < area.top || y > area.bottom) continue;
-        UINT c = t->kind == Step::Say ? Accent : t->kind == Step::Tool ? 0x89c9f0 : t->kind == Step::Error ? Red : Muted;
-        text(localTime(t->time, true), x, y, 84, Small, Muted);
-        text(t->title, x + 88, y, inner, Bold, c);
-        if (!t->detail.empty()) text(t->detail, x + 88, y + 19, inner, font(*t), t->kind == Step::Say || t->kind == Step::Tool ? Text : t->kind == Step::Error ? Red : Muted, true);
-    }
+    drawSteps(x, y, inner, area);
     if (live.steps.empty()) text(live.problem.empty() ? "No steps recorded yet." : live.problem, x, y, w, Body, Muted);
     endScroll(liveScroll, total);
 }
+#include "monitor.inl"
 
 // After the shown plan has changed.
 static void useFloor() {
@@ -1648,10 +1712,15 @@ static void drawDetails(D2D1_RECT_F r) {
             if (s->request.text.empty() && !s->action.empty() && s->action != s->task) add(s->action, Body, Muted, 0);
             y += 10;
         }
-        if (!showLive) {
-            button(a->working.empty() ? "View latest work" : "View live work", x, y, [] { setLive(true); }, false, &area);
-            y += 40;
+        // R29: Open computer shows the demo. View live work shows the full list of steps, as before.
+        float bx = x;
+        if (demo::hasComputer(*a)) {
+            const auto before = hits.size();
+            bx += button("Open computer", bx, y, [id = a->id] { openComputer(id); }, false, &area) + 6;
+            if (hits.size() > before) hits.back().tip = "Its demo, or its live steps if it has none";
         }
+        if (!showLive) button(a->working.empty() ? "View latest work" : "View live work", bx, y, [] { setLive(true); }, false, &area);
+        if (bx > x || !showLive) y += 40;
         if (badgeType(*a) >= 0) {
             button("Skills and badge", x, y, openStudio, false, &area);
             y += 40;
@@ -1813,6 +1882,7 @@ static bool createTarget() {
     return SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(0), &brush));
 }
 static void dropTarget() {
+    computer::dropBitmap();
     if (brush) brush->Release();
     if (target) target->Release();
     brush = nullptr;
@@ -1833,7 +1903,8 @@ static void paint() {
     hits.clear();
     floorCells.clear();
     studioControls.clear();
-    for (Scroll* s : {&agentScroll, &detailScroll, &feedScroll, &floorScroll, &liveScroll, &pageScroll, &skillScroll}) s->area = {};  // Only drawn lists scroll.
+    for (Scroll* s : {&agentScroll, &detailScroll, &feedScroll, &floorScroll, &liveScroll, &pageScroll, &skillScroll, &computer::scroll, &computer::details}) s->area = {};  // Only drawn lists scroll.
+    if (computer::showing && (showManagement || showStudio || showBoard || showOrg || !computer::owner())) computer::close();  // Another page, or its agent left the records.
     float W = target->GetSize().width, H = target->GetSize().height;
 
     fill(box(0, 0, W, 52), 0x111520);
@@ -1845,7 +1916,7 @@ static void paint() {
     text(brand, 16, 13, brandEnd - 16, Title);
     text(version, brandEnd, 13, versionWidth, Title, Accent);
     float tab = brandEnd + versionWidth + 24;
-    tab += button("Live office", tab, 13, [] { showBoard = showOrg = false; leaveStudio(false); }, !showManagement && !showStudio && !showBoard && !showOrg) + 6;
+    tab += button("Live office", tab, 13, [] { showBoard = showOrg = false; computer::close(); leaveStudio(false); }, !showManagement && !showStudio && !showBoard && !showOrg) + 6;
     tab += button("Management", tab, 13, [] { showBoard = showOrg = false; leaveStudio(true); }, showManagement && !showBoard && !showOrg) + 6;
     button("Agent Studio", tab, 13, [] { showBoard = showOrg = false; openStudio(); }, showStudio && !showBoard && !showOrg);
     const bool starting = startingUpdates();
@@ -1891,7 +1962,7 @@ static void paint() {
         hit(r, std::move(click), tip);
         fx += w + 8;
     };
-    if (!showManagement && !showStudio && !showBoard && !showOrg) {
+    if (!showManagement && !showStudio && !showBoard && !showOrg && !computer::showing) {
         for (size_t i = 0; i < view.floors.size(); ++i) {
             auto& f = view.floors[i];
             string names;
@@ -1917,7 +1988,8 @@ static void paint() {
 
     bool moving = false;
     if (!showBoard) cards::resetColumns();
-    if (showBoard) drawBoard(D2D1::RectF(pad, y, W - pad, H - pad));
+    if (computer::showing) computer::draw(D2D1::RectF(pad, y, W - pad, H - pad), W);  // R29: over the whole page under the banner.
+    else if (showBoard) drawBoard(D2D1::RectF(pad, y, W - pad, H - pad));
     else if (showOrg) drawOrg(D2D1::RectF(pad, y, W - pad, H - pad));
     else if (showStudio) drawStudio(D2D1::RectF(pad, y, W - pad, H - pad));
     else if (showManagement && !view.floors.empty()) drawManagement(D2D1::RectF(pad, y, W - pad, H - pad));
@@ -1968,7 +2040,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         }
         case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(b)->ptMinTrackSize = {LONG(860 * scale), LONG(700 * scale)}; return 0;
         case WM_TIMER:
-            if (a == 1) tick(); else redraw();
+            if (a == 1) tick(); else if (a == 3) computer::poll(); else redraw();
             return 0;
         case WM_MOUSEMOVE: {
             mouse = {GET_X_LPARAM(b), GET_Y_LPARAM(b)};
@@ -2071,7 +2143,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         case WM_RBUTTONUP:
             landing = {};
             redraw();
-            if (draggedSlot < 0 && !placingOffices) {
+            if (draggedSlot < 0 && !placingOffices && !computer::showing) {
                 const float x = GET_X_LPARAM(b) / scale, y = GET_Y_LPARAM(b) / scale;
                 roomOptions(floorSlotAt(x, y), x, y);
             }
@@ -2091,7 +2163,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 redraw();
                 return 0;
             }
-            for (Scroll* s : {&agentScroll, &detailScroll, &feedScroll, &floorScroll, &liveScroll, &pageScroll, &skillScroll})
+            for (Scroll* s : {&agentScroll, &detailScroll, &feedScroll, &floorScroll, &liveScroll, &pageScroll, &skillScroll, &computer::scroll, &computer::details})
                 if (inside(s->area, p.x / scale, p.y / scale)) s->y = std::clamp(s->y - GET_WHEEL_DELTA_WPARAM(a) * .6f, 0.f, s->max);
             redraw();
             return 0;
@@ -2102,6 +2174,12 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 return 0;
             }
             if (a == VK_ESCAPE && (b & (1LL << 30))) return 0;  // Still held down after closing Find or a form.
+            if (computer::showing) {  // R29: the monitor keeps every key but Find. Nothing underneath changes.
+                if (a == VK_ESCAPE) computer::close();
+                else if (a == VK_RETURN && !(b & (1LL << 30))) computer::openDemo();  // Held, it would open many tabs.
+                else computer::scrollBy(a);
+                return 0;
+            }
             if (a == VK_ESCAPE && (showBoard || showOrg)) {
                 if (showOrg && !orgCard.empty()) orgCard.clear();
                 else showBoard = showOrg = false;
@@ -2164,6 +2242,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 feedScroll.y = std::clamp(feedScroll.y + (a == VK_NEXT ? leap : -leap), 0.f, feedScroll.max);
                 redraw();
             }
+            else if (a == 'C' && !(b & (1LL << 30)) && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0) openComputer(selectedAgent);
             else if (a == VK_DOWN) step(1);
             else if (a == VK_UP) step(-1);
             else if (a == 'L') setLive(!showLive);

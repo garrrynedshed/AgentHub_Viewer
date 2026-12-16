@@ -61,7 +61,9 @@ inline std::string shortName(const std::string& name, float room, const TextWidt
 
 // One room's tags, in the order given, which must be seat order. Each takes the first free place beside, under or above its badge.
 // They depend only on the rooms, the zoom, and who has which seat, so nobody's tag moves while someone walks.
-inline std::vector<Tag> placeTags(const Layout& layout, int slot, const std::vector<Sitter>& sitters, float k, const TextWidth& width) {
+// R29 computers: the occupied computers, in pixels like the tags. A tag takes the first free place off them, else the first free place.
+inline std::vector<Tag> placeTags(const Layout& layout, int slot, const std::vector<Sitter>& sitters, float k, const TextWidth& width,
+                                  const std::vector<Box>& computers = {}) {
     const float half = iconHalf(k), shrink = iconShrink(k), mark = 3.8f * shrink;  // mark: how far the status mark sticks out.
     const auto r = layout.room(slot);
     const auto hall = layout.mainHall();
@@ -89,12 +91,15 @@ inline std::vector<Tag> placeTags(const Layout& layout, int slot, const std::vec
         const bool onLeft = sitters[i].seat.x < r.x + r.w/2;
         std::vector<Box> places{onLeft ? right : left};
         if (!lounge) places.insert(places.end(), {onLeft ? left : right, {x - w/2, y + half, x + w/2, y + half + h}, {x - w/2, y - half - mark - h, x + w/2, y - half - mark}});
-        for (const auto& p : places) {
-            if (p.l < limit.l || p.t < limit.t || p.r > limit.r || p.b > limit.b ||
-                std::any_of(taken.begin(), taken.end(), [&](const Box& o) { return overlap(p, o); })) continue;
-            tags[i] = {p, names[i]};
-            taken.push_back(p);
-            break;
+        auto clear = [&](const std::vector<Box>& boxes, const Box& p) { return std::none_of(boxes.begin(), boxes.end(), [&](const Box& o) { return overlap(p, o); }); };
+        for (const bool offComputers : {true, false}) {
+            for (const auto& p : places) {
+                if (p.l < limit.l || p.t < limit.t || p.r > limit.r || p.b > limit.b || !clear(taken, p) || (offComputers && !clear(computers, p))) continue;
+                tags[i] = {p, names[i]};
+                taken.push_back(p);
+                break;
+            }
+            if (!tags[i].text.empty()) break;
         }
     }
     return tags;

@@ -52,6 +52,7 @@ See the [guide with screenshots](guide/README.md).
 - After at least 15 minutes away, review replies, closed tasks, stops and recording gaps under **While you were away**. Dismiss the card when finished. The Viewer uses elapsed Windows idle time and stores the timing locally.
 - Press **Ctrl+F** to find an agent, task, requirement or idea by name or ID in any app.
 - Names appear beside agents on the floor when there is room. **Details** shows how long a verified Codex reply has been open.
+- Click the computer of an agent sitting at a desk to see what it is working on, its latest step and its recorded demo. For an agent without a desk, select it and press **C**. A demo shows when the `evidence` of one of its tasks in `dashboard/tasks.json` names it, for example `Demo: design/page.html`. **Open demo** opens web pages from that app's folder in your browser.
 - **Promotions** lists the approvals that the project manager has not recorded yet. Use **Decline** to turn an idea down. It promotes nobody.
 
 ### Privacy

@@ -91,6 +91,7 @@ th{color:var(--muted);font-weight:600}
 <ul>
 <li><strong>Workspaces:</strong> each card along the top is a project. Click one to see its agents. The last two cards, <strong>Ideas</strong> and <strong>Promotions</strong>, open those pages of the task board.</li>
 <li><strong>Floor plan:</strong> each square is an agent role, in its own office or the room that matches its job. Agents that are working together move to the meeting room, unless they have their own office. Point at a square for a summary, or click it for details.</li>
+<li><strong>Computers:</strong> a lit screen means an agent is sitting there. Point at it to see whose it is, and click it to open that agent's computer: what it is working on, its latest step, and a picture of its demo with its kind and date. <strong>Open demo</strong> opens the page in your web browser. It says <strong>Current demo</strong> only when the demo's task is in progress and the agent is working or waiting for you. Otherwise it says <strong>Latest demo</strong>. A test program shows its question and result instead of a picture. With no demo, you see the agent's steps. For an agent without a desk, press <kbd>C</kbd> or click <strong>Open computer</strong> in Details. <kbd>Esc</kbd> closes it and returns to the same agent.</li>
 <li><strong>Agents:</strong> the list shows each role's status and when it was last active. A green dot means working, amber means collaborating or waiting for you, and gray means inactive.</li>
 <li><strong>Details:</strong> the panel at the lower right shows current work, the skills a Codex agent loaded, who a Codex session delegated work to, and completed turns. Click a turn to read its result.</li>
 <li><strong>Current reply</strong> — Select an agent and read its session in Details. A verified Codex start shows how long the current reply has been open, including any confirmed wait for your answer. The line can include quiet time. A longer reply alone says nothing about whether an agent needs help. Claude helpers and uncertain starts say “Start of this reply not recorded.” Leads can be waiting for helpers, so their time is hidden. Waiting, finished, paused and disconnected sessions show no timer.</li>
@@ -264,12 +265,14 @@ th{color:var(--muted);font-weight:600}
 <tbody>
 <tr><td><kbd>M</kbd></td><td>Open Management</td><td>Return to Live office</td></tr>
 <tr><td><kbd>L</kbd></td><td>Switch between Floor plan and Live work</td><td></td></tr>
+<tr><td><kbd>C</kbd></td><td>Open the selected agent's computer</td><td></td></tr>
+<tr><td><kbd>Enter</kbd></td><td>On an open computer: Open demo</td><td></td></tr>
 <tr><td><kbd>S</kbd></td><td>Open Agent Studio</td><td>Open Agent Studio</td></tr>
 <tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a workspace</td><td>Choose a page (1 to 7)</td></tr>
 <tr><td>Left and Right</td><td></td><td>Agent stats: Today or Previous session</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>Close the task board or org chart, or stop placing or moving a room</td><td>Return to Live office</td></tr>
-<tr><td>Up and Down</td><td>Choose an agent</td><td>Scroll</td></tr>
-<tr><td>Page Up and Page Down</td><td></td><td>Scroll faster</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close a computer, the task board or org chart, or stop placing or moving a room</td><td>Return to Live office</td></tr>
+<tr><td>Up and Down</td><td>Choose an agent, or scroll an open computer</td><td>Scroll</td></tr>
+<tr><td>Page Up and Page Down</td><td>Scroll an open computer faster</td><td>Scroll faster</td></tr>
 </tbody>
 </table></div>
 <p>In Agent Studio, <kbd>Tab</kbd> or Up and Down move between controls, <kbd>Enter</kbd> selects, <kbd>Ctrl+S</kbd> saves the badge, Page Up and Page Down scroll the skills, and <kbd>Esc</kbd> returns to Live office.</p>

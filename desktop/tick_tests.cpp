@@ -19,6 +19,12 @@ static INT_PTR WINAPI testDialog(HINSTANCE app, LPCWSTR id, HWND owner, DLGPROC 
     return result;
 }
 static BOOL WINAPI testMenu(HMENU, UINT, int, int, int, HWND, const RECT*) { return onMenu(); }
+#include <shellapi.h>
+#include <vector>
+static std::vector<std::wstring> shellOpened;  // R29: what the viewer handed to the shell. Nothing is launched.
+static DWORD shellTakes = 0;  // Milliseconds the next calls hold the viewer up.
+static HINSTANCE WINAPI testShell(HWND, LPCWSTR, LPCWSTR file, LPCWSTR, LPCWSTR, INT) { shellOpened.push_back(file ? file : L""); Sleep(shellTakes); return HINSTANCE(INT_PTR(42)); }
+#define ShellExecuteW testShell
 #define MessageBoxW testMessage
 #define InvalidateRect testInvalidate
 #define TrackPopupMenu testMenu
@@ -27,6 +33,7 @@ static BOOL WINAPI testMenu(HMENU, UINT, int, int, int, HWND, const RECT*) { ret
 #define wWinMain unusedMain
 #undef NOMINMAX  // main.cpp defines it again.
 #include "main.cpp"
+#include "demo_test_files.hpp"
 
 static int failures = 0;
 static string during;
@@ -263,8 +270,8 @@ static void findTests() {
     window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_OVERLAPPEDWINDOW, -4000, 0, 1240, 880, nullptr, nullptr, nullptr, nullptr);  // Never shown.
     const HDC dc = CreateCompatibleDC(nullptr);
     HBITMAP picture = nullptr;
-    auto size = [&](int w) {
-        SetWindowPos(window, nullptr, 0, 0, w, 880, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    auto size = [&](int w, int h = 880) {
+        SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         RECT r;
         GetClientRect(window, &r);
         dropTarget();
@@ -569,6 +576,507 @@ static void findTests() {
         CHECK(std::abs(detailScroll.content - suppressed - line("Start of this reply not recorded.") -
             line("On this reply for 12 min, including waiting for your answer.")) < .5f);
         std::cout << "R28 at " << w << ": checked two quiet replies, wait label, pause and disconnect\n";
+    }
+
+    // R29, the floor half: made-up agents in a made-up app, drawn into the picture in memory at both widths.
+    {
+        const string plant = "F:\\Plant";
+        auto pixel = [&](float x, float y) {
+            GdiFlush();
+            const COLORREF c = GetPixel(dc, int(x), int(y));
+            return UINT(GetRValue(c)) << 16 | UINT(GetGValue(c)) << 8 | UINT(GetBValue(c));
+        };
+        auto apart = [](UINT a, UINT b) { int d = 0; for (int s : {0, 8, 16}) d += std::abs(int(a >> s & 255) - int(b >> s & 255)); return d; };
+        auto frameOf = [](const office::DeskTarget& d) { const float k = floorScale; return box(floorOrigin.x + d.frame.x*k, floorOrigin.y + d.frame.y*k, d.frame.w*k, d.frame.h*k); };
+        auto topHit = [](float x, float y) -> const Hit* { for (auto h = hits.rbegin(); h != hits.rend(); ++h) if (inside(h->r, x, y)) return &*h; return nullptr; };
+        auto points = [](const D2D1_RECT_F& f) { vector<std::pair<float, float>> p; for (float y = std::ceil(f.top); y < f.bottom; ++y) for (float x = std::ceil(f.left); x < f.right; ++x) p.push_back({x, y}); return p; };
+        std::set<UINT> screenInk{0x2b465b};  // What only a lit screen shows.
+        { office::Layout all(4, 7); all.setRoomType(6, office::RoomType::Office); for (int s = 0; s < all.slotCount(); ++s) for (auto& i : office::roomItems(all, s)) if (i.color) screenInk.insert(i.color); }
+        auto lights = [&](const office::DeskTarget& d) { for (auto [x, y] : points(frameOf(d))) if (screenInk.count(pixel(x, y))) return true; return false; };
+        int menusOpened = 0, inMargin = 0, unresolved = 0;
+        onMenu = [&] { ++menusOpened; return 0; };
+        finder::closed = 0;  // A click straight after Find closes is the second half of a double-click.
+        struct Grid { int w, h, cols, rows; };
+        for (const Grid g : {Grid{1240, 880, 4, 3}, {860, 880, 4, 3}, {1240, 880, 8, 4}, {860, 880, 6, 4}, {860, 880, 8, 4}, {860, 700, 4, 3}, {860, 700, 6, 4}, {860, 700, 8, 4}}) {
+            during = "R29 floor " + std::to_string(g.cols) + "x" + std::to_string(g.rows) + " at " + std::to_string(g.w) + "x" + std::to_string(g.h);
+            size(g.w, g.h);
+            landing = {}; showBoard = showOrg = showStudio = showManagement = showLive = false;
+            snapshot = {}; view = {}; selectedFloor = plant; seats.clear(); markers.clear(); mouse = {-1, -1};
+            snapshot.primary = plant;
+            snapshot.updated = nowMs();
+            snapshot.projects.push_back({});
+            snapshot.projects[0].path = plant;
+            snapshot.projects[0].git.known = true;  // The GitHub status badge.
+            for (const char* role : {"project-manager", "designer", "programmer", "programmer-two", "erlang", "playfair"}) {
+                Session s;
+                s.id = string("sample-") + role; s.role = s.name = role; s.workspace = plant; s.provider = "claude"; s.task = "Made up"; s.time = nowMs();
+                snapshot.sessions.push_back(s);
+            }
+            // The shared office top right, opening down, so its computers lie just under its sign and Room options.
+            office::Layout l(4, 7);
+            CHECK(l.setRoomType(6, office::RoomType::Office) && l.setGrid(g.cols, g.rows) && l.moveRoom(l.slotFor(6), g.cols - 1) && l.opensDown(g.cols - 1));
+            CHECK(l.assignOffice(plant, "erlang", 6) && l.assignOffice(plant, "playfair", 6));
+            floorOf(plant).plan = l;
+            rebuild();
+            selectedAgent = "github-status";
+            paintAll(); paintAll();
+            CHECK(view.agents.size() == 7 && shownDesks.size() == 11);
+
+            // Lit exactly where an agent sits. GitHub status stands and owns nothing.
+            int lit = 0;
+            for (const auto& d : shownDesks) {
+                const Agent* sitter = nullptr;
+                for (const auto& a : view.agents) if (seatOf(a).room == d.seat.room && seatOf(a).index == d.seat.index) sitter = &a;
+                CHECK(d.owner == (sitter && !sitter->git ? sitter->id : string()));
+                lit += !d.owner.empty();
+                if (floorScale > .4f) CHECK(lights(d) == !d.owner.empty());  // Larger rooms: enough pixels to tell.
+            }
+            CHECK(lit == 6);
+            for (const auto& a : view.agents) if (a.git) CHECK(seatOf(a).room == 5 && seatOf(a).index > 0);
+
+            // Room options covers no computer and still opens its menu.
+            vector<D2D1_RECT_F> menus;
+            for (const auto& h : hits) if (h.tip == "Room options") menus.push_back(h.r);
+            CHECK(menus.size() == 1);
+            for (const auto& m : menus) {
+                for (const auto& d : shownDesks) {
+                    const auto f = frameOf(d);
+                    if (!(m.left < f.right && f.left < m.right && m.top < f.bottom && f.top < m.bottom)) continue;
+                    ++unresolved;
+                    std::cout << "UNRESOLVED " << during << ": Room options " << m.left << "," << m.top << "," << m.right << "," << m.bottom
+                              << " covers " << (d.owner.empty() ? "dark" : d.owner) << " computer " << f.left << "," << f.top << "," << f.right << "," << f.bottom << "\n";
+                }
+                const auto before = menusOpened;
+                const float cx = (m.left + m.right) / 2, cy = (m.top + m.bottom) / 2;
+                CHECK(topHit(cx, cy) && topHit(cx, cy)->tip == "Room options");
+                proc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(int(cx), int(cy)));
+                CHECK(menusOpened == before + 1);
+            }
+
+            // Every lit computer: its center points at it, it lights up, and a click opens its agent. Dark ones take no click.
+            const auto desks = shownDesks;  // A copy: each paint below rebuilds shownDesks.
+            for (const auto& d : desks) {
+                const auto f = frameOf(d);
+                if (d.owner.empty()) {
+                    for (auto [x, y] : points(f)) CHECK(!topHit(x, y));
+                    continue;
+                }
+                const string tip = d.name + "\xE2\x80\x99s computer\nClick to see its work";
+                const float cx = std::round((f.left + f.right) / 2), cy = std::round((f.top + f.bottom) / 2);
+                CHECK(topHit(cx, cy) && topHit(cx, cy)->tip == tip);
+                // Where the computer is also in its agent's invisible badge margin, the badge does not light up as well.
+                const auto at = markers.at(d.owner).position;
+                const float bx = floorOrigin.x + at.x*floorScale, by = floorOrigin.y + at.y*floorScale;
+                const float half = office::iconHalf(floorScale), reach = office::iconClickHalf(floorScale);
+                const float ringX = bx - half - 1.5f * office::iconShrink(floorScale);  // In the white ring a hovered badge gets.
+                const bool margin = std::abs(cx - bx) < reach && std::abs(cy - by) < reach && !(std::abs(cx - bx) < half && std::abs(cy - by) < half);
+                const UINT unlit = pixel(cx, cy), ring = pixel(ringX, by);
+                mouse = {LONG(cx), LONG(cy)};
+                paintAll();
+                CHECK(apart(pixel(cx, cy), Accent) < apart(unlit, Accent));
+                CHECK(topHit(cx, cy) && topHit(cx, cy)->tip == tip);
+                if (margin) {
+                    ++inMargin;
+                    CHECK(pixel(ringX, by) == ring);
+                    mouse = {LONG(bx), LONG(by)};  // The badge itself still lights up, so the ring is where it is looked for.
+                    paintAll();
+                    CHECK(pixel(ringX, by) != ring);
+                }
+                selectedAgent = "github-status";
+                proc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(int(cx), int(cy)));
+                CHECK(selectedAgent == d.owner && !draggingRoom && draggedSlot < 0 && computer::showing && computer::agent == d.owner);
+                proc(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);  // Part 2: the click opened its monitor. Back to the floor.
+                CHECK(!computer::showing && selectedAgent == d.owner);
+                mouse = {-1, -1};
+                // Selected, its big label never hides its own computer.
+                paintAll();
+                if (floorScale > .4f) CHECK(lights(d));
+            }
+            std::cout << "R29 floor " << g.cols << "x" << g.rows << " at " << g.w << "x" << g.h << ": zoom " << floorScale << ", " << lit << " lit of " << shownDesks.size() << " computers\n";
+        }
+        CHECK(inMargin > 0 && unresolved == 0);  // Below zoom .15 (six or more rows in a 700 px tall window) the sign has no free place: reported, not built.
+        onMenu = nullptr;
+        snapshot = {}; view = {}; seats.clear(); markers.clear();
+    }
+
+    // R29, the monitor half: made-up agents and demo files in a private folder, drawn in memory at both widths.
+    // Nothing is launched: the shell is replaced by testShell, which only records what it was given.
+    {
+        namespace made = demo::testing;
+        const fs::path plantDir = folder / "Plant", page = plantDir / "design/shift/index.html", shot = plantDir / "design/shift/index.png";
+        const string plant = plantDir.string();
+        SetEnvironmentVariableW(L"USERPROFILE", (folder / "monitor-home").c_str());  // Live steps look only in here.
+        auto files = [&] {
+            made::put(page, "<title>Blue shift</title>", 10);
+            made::put(shot, made::png(64, 44, 40, 90, 200), 20);
+            made::put(plantDir / "prototypes/pump/check.ps1", "# never run", 15);
+            // The designer's own made-up Claude log, where Live work looks for it.
+            std::wstring project = plantDir.wstring();
+            for (auto& c : project) if (c > 127 || !std::isalnum(c)) c = L'-';
+            made::put(folder / "monitor-home/.claude/projects" / project / "sample-designer.jsonl",
+                      R"({"type":"assistant","timestamp":"2026-12-14T14:31:00Z","message":{"content":[{"type":"text","text":"Reading the schedule now."}]}})" "\n", 0);
+        };
+        auto records = [&] {
+            snapshot = {}; view = {}; seats.clear(); markers.clear();
+            snapshot.primary = plant;
+            snapshot.updated = nowMs();
+            snapshot.projects.push_back({});
+            auto& p = snapshot.projects[0];
+            p.path = plant;
+            p.git.known = true;  // The GitHub status badge.
+            auto task = [](const char* id, const char* owner, const char* title, const char* status, const char* evidence) {
+                Task t; t.id = id; t.owner = owner; t.title = title; t.status = status; t.evidence = evidence; return t;
+            };
+            p.tasks = {task("shift", "Designer", "Shift preview", "in progress", "Demo: design/shift/index.html"),
+                       task("pump", "Programmer", "Pump order", "complete", "Demo: prototypes/pump/check.ps1. Question: Does blue run first? Yes.")};
+            for (const char* role : {"designer", "programmer", "programmer-two", "meitner", "peirce"}) {
+                Session s;
+                s.id = string("sample-") + role; s.role = s.name = role; s.workspace = plant; s.provider = "claude"; s.time = nowMs() - 30000;
+                s.active = true; s.state = "working"; s.task = string("Made-up work for ") + role; s.action = "Reading the schedule";
+                if (s.role == "programmer-two") s.request.text = "Keep the test files beside the code?";
+                if (s.role == "meitner") { s.active = false; s.state = "finished"; s.time = nowMs() - 3600000; }
+                snapshot.sessions.push_back(s);
+            }
+            floorOf(plant).plan = office::Layout{};
+            selectedFloor = plant;
+            rebuild();
+        };
+        auto frameOf = [](const office::DeskTarget& d) { const float k = floorScale; return box(floorOrigin.x + d.frame.x*k, floorOrigin.y + d.frame.y*k, d.frame.w*k, d.frame.h*k); };
+        auto click = [&](float x, float y) {  // Down and up. On free floor the press alone would start moving the room.
+            proc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(int(x), int(y)));
+            proc(nullptr, WM_LBUTTONUP, 0, MAKELPARAM(int(x), int(y)));
+            paintAll();
+        };
+        auto key = [&](WPARAM k, bool held = false) { proc(nullptr, WM_KEYDOWN, k, held ? 1LL << 30 : 0); paintAll(); };
+        auto inkIn = [&](UINT rgb) {  // How many pixels of this colour the window shows.
+            GdiFlush();
+            DIBSECTION ds{};
+            GetObject(picture, sizeof ds, &ds);
+            const auto* bits = static_cast<const BYTE*>(ds.dsBm.bmBits);
+            int n = 0;
+            for (int y = 0; y < ds.dsBm.bmHeight; ++y) for (int x = 0; x < ds.dsBm.bmWidth; ++x) {
+                const BYTE* p = bits + y * ds.dsBm.bmWidthBytes + x * 4;
+                n += (UINT(p[2]) << 16 | UINT(p[1]) << 8 | p[0]) == rgb;
+            }
+            return n;
+        };
+        auto logs = [&] { std::wstring n = plantDir.wstring(); for (auto& c : n) if (c > 127 || !std::isalnum(c)) c = L'-'; return (folder / "monitor-home/.claude/projects" / n).wstring(); };
+        auto frame = [&] { GdiFlush(); DIBSECTION ds{}; GetObject(picture, sizeof ds, &ds); return string(static_cast<const char*>(ds.dsBm.bmBits), size_t(ds.dsBm.bmWidthBytes) * ds.dsBm.bmHeight); };
+        auto waitPicture = [&] { for (int i = 0; i < 300 && (!computer::picture || computer::reader.pending() || computer::retry); ++i) { computer::poll(); Sleep(10); } paintAll(); };
+        auto drawn = [&] { return computer::showing && (computer::bitmap || computer::scroll.content > 30); };  // Never a blank screen.
+        auto lone = [&](const string& tip) { int n = 0; for (auto& h : hits) n += h.tip == tip; return n; };
+        const string openTip = "Its demo, or its live steps if it has none";
+        finder::closed = 0;
+        for (int w : {1240, 860}) {
+            during = "R29 monitor at " + std::to_string(w);
+            size(w);
+            landing = {}; showBoard = showOrg = showStudio = showManagement = showLive = paused = false; mouse = {-1, -1};
+            files(); records();
+            paintAll(); paintAll();
+            shellOpened.clear();
+            computer::launched = 0;
+            finder::closed = 0;
+
+            // Every computer with an agent at it opens that agent's monitor. Esc returns to the same agent, list and floor.
+            int lit = 0;
+            const auto desks = shownDesks;
+            for (const auto& d : desks) {
+                const auto f = frameOf(d);
+                const float cx = std::round((f.left + f.right) / 2), cy = std::round((f.top + f.bottom) / 2);
+                selectedAgent = "github-status";
+                paintAll();
+                click(cx, cy);
+                if (d.owner.empty()) { CHECK(!computer::showing && selectedAgent == "github-status"); continue; }
+                ++lit;
+                CHECK(computer::showing && computer::agent == d.owner && computer::app == plant && selectedAgent == d.owner && drawn());
+                // It covers the page under the banner: no floor, lists, cards or their actions.
+                CHECK(floorScroll.area.bottom <= floorScroll.area.top && agentScroll.area.bottom <= agentScroll.area.top && detailScroll.area.bottom <= detailScroll.area.top);
+                CHECK(lone("Room options") == 0 && lone(d.name + "\xE2\x80\x99s computer\nClick to see its work") == 0 && lone(openTip) == 0);
+                const auto agentsAt = agentScroll.y;
+                const auto where = markers;
+                key(VK_ESCAPE);
+                CHECK(!computer::showing && selectedAgent == d.owner && agentScroll.y == agentsAt && floorScroll.area.bottom > floorScroll.area.top);
+                CHECK(where.size() == markers.size());
+            }
+            CHECK(lit >= 3);
+
+            // The current demo: its picture, Enter opens the page once, and a held or doubled Enter adds nothing.
+            selectedAgent = "designer";
+            paintAll();
+            key('C');
+            CHECK(computer::showing && computer::shown.kind == demo::Kind::Page && computer::shown.timing == demo::Timing::Current);
+            CHECK(!showLive && live.steps.size() == 1 && live.steps[0].detail == "Reading the schedule now.");  // Its steps, with Live work closed.
+            waitPicture();
+            CHECK(computer::picture && computer::picture->state == demo::PictureStatus::Ready && computer::bitmap && inkIn(0x285ac8) > 100);
+            CHECK(inkIn(0x3a1f24) == 0);  // No red line while live.
+            key(VK_RETURN);
+            CHECK(shellOpened.size() == 1 && fs::equivalent(shellOpened.back(), page));
+            key(VK_RETURN);  // The second half of a double-click, or a quick second press.
+            computer::launched = 0;
+            key(VK_RETURN, true);  // Held down.
+            CHECK(shellOpened.size() == 1);
+            const auto button = computer::openAt;
+            CHECK(button.right > button.left);
+            click((button.left + button.right) / 2, (button.top + button.bottom) / 2);
+            CHECK(shellOpened.size() == 2 && fs::equivalent(shellOpened.back(), page));
+            click((button.left + button.right) / 2, (button.top + button.bottom) / 2);  // A double-click.
+            CHECK(shellOpened.size() == 2);
+            {   // Real queued clicks, with their own times: a slow shell never turns a double-click into two pages, and a later click still opens one.
+                const size_t before = shellOpened.size();
+                const LPARAM at = MAKELPARAM(int((button.left + button.right) / 2), int((button.top + button.bottom) / 2));
+                auto queued = [&](int clicks) {
+                    for (int i = 0; i < clicks; ++i) PostMessageW(window, WM_LBUTTONDOWN, 0, at);
+                    MSG m;
+                    for (int i = 0; i < clicks && PeekMessageW(&m, window, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE); ++i) proc(nullptr, m.message, m.wParam, m.lParam);
+                    paintAll();
+                };
+                computer::launched = 0;
+                shellTakes = GetDoubleClickTime() + 200;
+                queued(2);
+                CHECK(shellOpened.size() == before + 1);
+                shellTakes = 0;
+                queued(1);
+                CHECK(shellOpened.size() == before + 2);
+                shellOpened.resize(before);
+            }
+            // Deleted after it was shown: rechecked at the press, not opened, and it says why.
+            computer::launched = 0;
+            fs::remove(page);
+            key(VK_RETURN);
+            CHECK(shellOpened.size() == 2 && computer::refused == demo::notOpened && computer::showing);
+            files();
+            rebuild(); paintAll();
+            CHECK(computer::refused.empty() && computer::shown.kind == demo::Kind::Page);  // The page is back, so the line goes.
+            // Paused: the red line, and the label keeps its time but is no longer green.
+            const int green = inkIn(0x203332);  // The live label's fill. Open demo and Live office use it too.
+            paused = true; paintAll();
+            CHECK(inkIn(0x3a1f24) > 100 && inkIn(0x203332) < green);
+            paused = false; paintAll();
+            CHECK(inkIn(0x3a1f24) == 0 && inkIn(0x203332) == green);
+            // An older picture says so. A damaged one says it can't be read, and the steps show instead.
+            made::put(shot, made::png(64, 44, 40, 90, 200), 1);
+            rebuild(); waitPicture();
+            CHECK(computer::picture && computer::picture->state == demo::PictureStatus::Older && inkIn(0x33291c) > 100 && drawn());
+            auto broken = made::png(64, 44, 40, 90, 200);
+            broken[broken.size() - 20] ^= 1;
+            made::put(shot, broken, 30);
+            rebuild(); waitPicture();
+            CHECK(computer::picture && computer::picture->state == demo::PictureStatus::Unreadable && !computer::bitmap && drawn());
+            fs::remove(shot);
+            rebuild(); paintAll();
+            CHECK(computer::picture && computer::picture->state == demo::PictureStatus::Missing && drawn());
+            files();
+            // The monitor stays with its agent and follows new records: Current becomes Latest.
+            snapshot.projects[0].tasks[0].status = "complete";
+            rebuild(); paintAll();
+            CHECK(computer::showing && computer::agent == "designer" && computer::shown.timing == demo::Timing::LatestTaskNotInProgress);
+            snapshot.projects[0].tasks[0].status = "in progress";
+            // Disconnected: the last snapshot decides, and the red line gives its time.
+            snapshot.updated = nowMs() - 60000;
+            for (auto& x : snapshot.sessions) x.time = std::min(x.time, snapshot.updated - 30000);
+            rebuild(); paintAll();
+            CHECK(!view.fresh && computer::shown.timing == demo::Timing::CurrentAsOf && inkIn(0x3a1f24) > 100 && drawn());
+            snapshot.updated = nowMs();
+            rebuild(); paintAll();
+
+            // On the monitor, the other keys change nothing underneath. Long steps scroll by keys and wheel.
+            const auto floorBefore = view.workspace;
+            for (WPARAM k : {WPARAM(VK_UP), WPARAM(VK_DOWN), WPARAM(VK_NEXT), WPARAM(VK_PRIOR), WPARAM('L'), WPARAM('A'), WPARAM('D'), WPARAM('1'), WPARAM('2'), WPARAM('M'), WPARAM('S'), WPARAM('W'), WPARAM('C')}) key(k);
+            CHECK(computer::showing && selectedAgent == "designer" && view.workspace == floorBefore && !showLive && !showManagement && !showStudio && away::selected == false);
+            fs::remove(shot);  // Words and steps instead of the picture.
+            rebuild(); paintAll();
+            for (int i = 0; i < 60; ++i) live.steps.push_back({Step::Tool, nowMs() - i * 1000, "Read", "F:\\Plant\\design\\shift\\notes-" + std::to_string(i) + ".md"});
+            paintAll();
+            CHECK(computer::scroll.max > 0 && computer::scroll.y == 0);
+            key(VK_NEXT);
+            CHECK(computer::scroll.y > 0 && selectedAgent == "designer");
+            const auto a = computer::scroll.area;
+            proc(nullptr, WM_MOUSEWHEEL, MAKEWPARAM(0, 120 * 20), MAKELPARAM(int((a.left + a.right) / 2), int((a.top + a.bottom) / 2)));
+            paintAll();
+            CHECK(computer::scroll.y == 0);
+            // New steps keep the reader's place further down, and show at once at the top.
+            auto arrives = [&] {
+                std::ofstream(fs::path(logs()) / "sample-designer.jsonl", std::ios::binary | std::ios::app) << R"({"type":"assistant","timestamp":"2026-12-14T14:32:00Z","message":{"content":[{"type":"text","text":"One more step."}]}})" "\n";
+                const size_t had = live.steps.size();
+                rebuild(); paintAll();
+                CHECK(live.steps.size() == had + 1);
+                return live.steps.back().height;
+            };
+            arrives();
+            CHECK(computer::scroll.y == 0);
+            computer::scroll.y = 300; paintAll();
+            const float grown = arrives();
+            CHECK(grown > 0 && std::abs(computer::scroll.y - 300 - grown) < .5f);
+            live.steps.clear();
+            files();
+            key(VK_ESCAPE);
+            CHECK(!computer::showing && selectedAgent == "designer");
+
+            // Open computer is in the details, just before View live work, and opens the same monitor.
+            paintAll();
+            size_t at = hits.size();
+            for (size_t i = 0; i < hits.size(); ++i) if (hits[i].tip == openTip) at = i;
+            CHECK(at + 1 < hits.size() && hits[at + 1].r.top == hits[at].r.top && hits[at + 1].r.left > hits[at].r.right);
+            if (at < hits.size()) click((hits[at].r.left + hits[at].r.right) / 2, (hits[at].r.top + hits[at].r.bottom) / 2);
+            CHECK(computer::showing && computer::agent == "designer");
+            // The Close button returns too.
+            const float right = target->GetSize().width - 14 - 16;
+            for (auto& h : vector<Hit>(hits)) if (h.r.top > 100 && h.r.top < 150 && std::abs(h.r.right - right) < 1) { click(h.r.left + 5, h.r.top + 5); break; }
+            CHECK(!computer::showing && selectedAgent == "designer");
+
+            // A test program: question and result, no picture, nothing to open, and Enter does nothing.
+            selectedAgent = "programmer"; paintAll(); key('C');
+            CHECK(computer::showing && computer::shown.kind == demo::Kind::TestProgram && computer::shown.question == "Does blue run first?" && computer::shown.result == "Yes.");
+            CHECK(computer::openAt.right <= computer::openAt.left && drawn());
+            key(VK_RETURN);
+            CHECK(shellOpened.size() == 2);
+            key(VK_ESCAPE);
+            // Waiting for the customer, no demo: live steps. Not working: last recorded steps.
+            for (const char* who : {"programmer-two", "meitner"}) {
+                selectedAgent = who; paintAll(); key('C');
+                CHECK(computer::showing && computer::shown.kind == demo::Kind::NoRecord && drawn());
+                CHECK(computer::shown.busy == (string(who) == "programmer-two"));
+                key(VK_RETURN);
+                CHECK(shellOpened.size() == 2);
+                // No log at all says what Live work says. A log without steps says so instead.
+                CHECK(live.steps.empty() && computer::stepsNote() == "This agent's session log could not be found.");
+                const auto missing = frame();
+                const fs::path log = fs::path(logs()) / (string("sample-") + who + ".jsonl");
+                made::put(log, R"({"type":"system"})" "\n", 0);
+                rebuild(); paintAll();
+                CHECK(live.steps.empty() && live.problem.empty() && computer::stepsNote() == demo::noSteps && frame() != missing);
+                fs::remove(log);
+                key(VK_ESCAPE);
+            }
+            {   // Two sessions, one waiting for an answer: the steps are that session's too. After closing, Live work has its own again.
+                Session second = snapshot.sessions[0];
+                second.id = "sample-designer-b"; second.time -= 60000; second.request.text = "Blue or green?";
+                snapshot.sessions.push_back(second);
+                made::put(fs::path(logs()) / "sample-designer-b.jsonl", R"({"type":"assistant","timestamp":"2026-12-14T14:31:00Z","message":{"content":[{"type":"text","text":"Asking about the colour."}]}})" "\n", 0);
+                files(); rebuild();
+                selectedAgent = "designer"; showLive = true; paintAll(); key('C');
+                CHECK(liveSession()->id == "sample-designer" && computer::session()->id == "sample-designer-b");
+                CHECK(live.steps.size() == 1 && live.steps[0].detail == "Asking about the colour.");
+                key(VK_ESCAPE);
+                CHECK(live.steps.size() == 1 && live.steps[0].detail == "Reading the schedule now.");
+                showLive = false;
+                snapshot.sessions.pop_back();
+                view = {}; rebuild(); paintAll();
+            }
+            // Without a desk: C still opens it, and it says where the agent is.
+            string standing;
+            for (const auto& ag : view.agents)
+                if (demo::hasComputer(ag) && std::none_of(shownDesks.begin(), shownDesks.end(), [&](auto& d) { return d.owner == ag.id; })) standing = ag.id;
+            CHECK(!standing.empty());
+            selectedAgent = standing; paintAll(); key('C');
+            CHECK(computer::showing && computer::agent == standing && computer::whereNow(*computer::owner()) == "standing in Operations");
+            markers[standing].position.x += 40;  // Still on its way: the place it is going to, which stays true.
+            CHECK(computer::whereNow(*computer::owner()) == "standing in Operations");
+            markers[standing].position.x -= 40;
+            key(VK_ESCAPE);
+            // GitHub status: no Open computer, and C does nothing. Nor does C held, Ctrl+C, or c in Agent Studio.
+            selectedAgent = "github-status"; paintAll();
+            CHECK(lone(openTip) == 0);
+            key('C');
+            CHECK(!computer::showing);
+            selectedAgent = "designer"; paintAll();
+            key('C', true);
+            CHECK(!computer::showing);
+            BYTE keys[256]{};
+            keys[VK_CONTROL] = 0x80; SetKeyboardState(keys);
+            key('C');
+            keys[VK_CONTROL] = 0; SetKeyboardState(keys);
+            CHECK(!computer::showing);
+            showStudio = true; key('C');
+            CHECK(!computer::showing);
+            showStudio = false;
+            // Another page closes it: the banner's list, Agent Studio, or a match chosen in Find.
+            key('C'); CHECK(computer::showing);
+            showManagement = true; paintAll();
+            CHECK(!computer::showing);
+            showManagement = false; paintAll();
+            key('C');
+            onFind = [&](HWND dlg) { hit(dlg, VK_ESCAPE); return result(dlg); };
+            ctrlF(); paintAll();
+            CHECK(computer::showing && computer::agent == "designer");  // Find closed without a choice.
+            onFind = [&](HWND dlg) { type(dlg, L"meitner"); hit(dlg, VK_RETURN); return result(dlg); };
+            ctrlF(); paintAll();
+            CHECK(!computer::showing && selectedAgent == "meitner");
+            // Its agent leaves the records: the monitor closes, and never shows another agent's work.
+            selectedAgent = "designer"; paintAll(); key('C');
+            std::erase_if(snapshot.sessions, [](const Session& s) { return s.role == "designer"; });
+            view = {}; rebuild(); paintAll();
+            CHECK(!computer::showing);
+            std::cout << "R29 monitor at " << w << ": " << lit << " computers opened and closed, " << shellOpened.size() << " pages handed to the shell\n";
+        }
+        // Long details: Open demo stays whole and works, and the last word of the text is reached by wheel and by keys.
+        struct Window { int w, h; };
+        for (const Window g : {Window{1240, 880}, {860, 880}, {860, 700}}) {
+            size(g.w, g.h);
+            files(); records(); paintAll();
+            auto& maker = snapshot.sessions[0];
+            auto words = [](size_t n) { string s; for (int i = 0; s.size() < n; ++i) s += "word" + std::to_string(i) + " "; s.resize(n - 5); return s + "last."; };
+            selectedAgent = "designer"; paintAll(); key('C');
+            CHECK(computer::details.max == 0 && computer::openAt.right > computer::openAt.left);  // Short text has no scroll bar.
+            for (const bool stopped : {false, true}) for (const bool pictured : {true, false}) for (int text = 0; text < 4; ++text) {
+                during = "R29 details at " + std::to_string(g.w) + "x" + std::to_string(g.h) + (stopped ? " paused" : " live") + (pictured ? " picture" : " steps") + " text " + std::to_string(text);
+                paused = stopped;
+                files();
+                if (!pictured) fs::remove(shot);
+                maker.request.text = text == 0 ? words(2600) : "";
+                maker.task = text == 1 ? words(280) : "Check pump order";
+                maker.action = text == 1 ? words(280) : "Reading the schedule";
+                snapshot.projects[0].tasks[0].title = text == 2 ? words(3000) : "Shift preview";
+                if (text == 3) fs::remove(page);  // Then the refusal takes room too.
+                if (text != 3) rebuild();
+                computer::launched = 0;
+                shellOpened.clear();
+                if (pictured && text) { paintAll(); CHECK(computer::bitmap); }  // Longer or shorter text resizes the picture. It never blinks to the steps.
+                waitPicture();
+                if (!pictured) { live.steps.assign(60, {Step::Tool, nowMs(), "Read", "notes.md"}); paintAll(); }
+                const auto& d = computer::details;
+                auto whole = [&] {
+                    const auto o = computer::openAt;
+                    const auto page = target->GetSize();
+                    return o.right > o.left && std::abs(o.bottom - o.top - 26) < .01f && o.bottom <= page.height - 28 && o.right <= page.width - 14 && o.top > 150 &&
+                        (g.w < 900 || o.top >= d.area.bottom) && (g.w >= 900 || o.left >= d.area.right);
+                };
+                if (text == 3) {
+                    key(VK_RETURN);
+                    CHECK(shellOpened.empty() && computer::refused == demo::notOpened && whole());
+                    files(); rebuild(); paintAll();
+                    continue;
+                }
+                CHECK(whole() && d.area.bottom <= target->GetSize().height - 25);
+                CHECK(d.content + .5f >= measure(text == 0 ? maker.request.text : maker.task + "\n" + maker.action, Body, g.w < 900 ? (g.w - 100) / 2.3f : 280).height);  // All of it, never shortened.
+                if (text == 0 || (text == 1 && g.h == 700)) CHECK(d.max > 0 && d.y == 0);
+                if (text == 2) CHECK(d.max == 0 || g.w >= 900);
+                key(VK_RETURN);
+                CHECK(shellOpened.size() == 1);
+                computer::launched = 0;
+                click((computer::openAt.left + computer::openAt.right) / 2, (computer::openAt.top + computer::openAt.bottom) / 2);
+                CHECK(shellOpened.size() == 2);
+                // The wheel moves only the part under the pointer.
+                const float screenAt = computer::scroll.y;
+                proc(nullptr, WM_MOUSEWHEEL, MAKEWPARAM(0, WORD(-120 * 100)), MAKELPARAM(int(d.area.left + 20), int(d.area.top + 10)));
+                paintAll();
+                CHECK(d.y == d.max && computer::scroll.y == screenAt && whole());
+                if (text == 0 && g.h == 880 && !stopped) { const float was = d.y; maker.request.text += " More?"; rebuild(); paintAll(); CHECK(was > 0 && d.y == 0); }  // A new question starts at the top.
+                for (int i = 0; i < 40; ++i) key(VK_PRIOR);
+                CHECK(d.y == 0 && (pictured || computer::scroll.y == 0));
+                key(VK_DOWN);
+                CHECK(d.y == std::min(60.f, d.max) && computer::scroll.y == (pictured ? screenAt : 60));
+                for (int i = 0; i < 40; ++i) key(VK_NEXT);
+                CHECK(d.y == d.max && (pictured || (computer::scroll.max > 0 && computer::scroll.y == computer::scroll.max)) && whole());
+            }
+            paused = false;
+            key(VK_ESCAPE);
+            std::cout << "R29 details at " << g.w << "x" << g.h << ": long question, long steps, long title and a refusal, live and paused, with picture and steps\n";
+        }
+        computer::close();
+        while (computer::reader.pending()) { computer::poll(); Sleep(5); }
+        onFind = nullptr;
+        snapshot = {}; view = {}; seats.clear(); markers.clear();
     }
     dropTarget();
     DeleteDC(dc); DeleteObject(picture);
