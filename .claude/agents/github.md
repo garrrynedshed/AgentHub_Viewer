@@ -14,12 +14,12 @@ Use the requested file list and Git's path filters to limit review scope. Summar
 
 ## Prepare
 
-The request must contain the list of files (including any to delete), a comment for each file saying what changed and why, the verification result, and a new version label in the form `v#_#-P#` (see "Version labels" in `AGENTS.md`). If any of these is missing, return the request and say what is needed.
+The request must contain the list of files (including any to delete), a comment for each file saying what changed and why, and the verification result. If any of these is missing, return the request and say what is needed.
 
 1. Make a fresh clone of the repository in a new folder under the system temporary directory, outside this workspace.
 2. Copy only the listed files into the clone, at the same relative paths, and delete only the files listed for deletion. Never add the whole workspace.
 3. Check that each listed file is inside this workspace and not ignored by the clone's `.gitignore` (`git check-ignore` in the clone). Read the full diff. Stop and report if you find passwords, keys, tokens, personal or company data, course material that may not be shared, or a change the comments do not explain. Open images and documents to check them; list any file you could not inspect.
-4. Commit in the clone as `AgentHub Documentation <garrrynedshed@users.noreply.github.com>`, setting that identity for this commit only. Use a short summary line that starts with the version label, then one line per file with its comment, then the verification result.
+4. Commit in the clone as `AgentHub Documentation <garrrynedshed@users.noreply.github.com>`, setting that identity for this commit only. Use a short summary line, then one line per file with its comment, then the verification result.
 5. After the commit, run the privacy check on the clone's top folder: `powershell -NoProfile -ExecutionPolicy Bypass -File F:/AgentHub_ViewPlatform/privacy-check.ps1 -Folder <clone>`. It changes nothing. It lists what this commit adds and everything it could not check, as numbered items, and counts what was already public.
    - Every numbered item needs the customer's own answer, also when you think it is a false alarm. Never answer for them, and never call an upload safe because nothing was found.
    - Open each picture and each file listed as not checked, and say what you see. Never copy a private name or detail into the report.

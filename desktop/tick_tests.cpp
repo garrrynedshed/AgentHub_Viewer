@@ -747,7 +747,8 @@ static void findTests() {
             proc(nullptr, WM_LBUTTONUP, 0, MAKELPARAM(int(x), int(y)));
             paintAll();
         };
-        auto key = [&](WPARAM k, bool held = false) { proc(nullptr, WM_KEYDOWN, k, held ? 1LL << 30 : 0); paintAll(); };
+        bool ownKeys = false;  // This test sets Ctrl itself. Otherwise a Ctrl or Alt really held on the keyboard must not reach it.
+        auto key = [&](WPARAM k, bool held = false) { if (!ownKeys) { BYTE none[256]{}; SetKeyboardState(none); } proc(nullptr, WM_KEYDOWN, k, held ? 1LL << 30 : 0); paintAll(); };
         auto inkIn = [&](UINT rgb) {  // How many pixels of this colour the window shows.
             GdiFlush();
             DIBSECTION ds{};
@@ -983,9 +984,9 @@ static void findTests() {
             key('C', true);
             CHECK(!computer::showing);
             BYTE keys[256]{};
-            keys[VK_CONTROL] = 0x80; SetKeyboardState(keys);
+            keys[VK_CONTROL] = 0x80; SetKeyboardState(keys); ownKeys = true;
             key('C');
-            keys[VK_CONTROL] = 0; SetKeyboardState(keys);
+            keys[VK_CONTROL] = 0; SetKeyboardState(keys); ownKeys = false;
             CHECK(!computer::showing);
             showStudio = true; key('C');
             CHECK(!computer::showing);
@@ -1017,7 +1018,7 @@ static void findTests() {
             auto& maker = snapshot.sessions[0];
             auto words = [](size_t n) { string s; for (int i = 0; s.size() < n; ++i) s += "word" + std::to_string(i) + " "; s.resize(n - 5); return s + "last."; };
             selectedAgent = "designer"; paintAll(); key('C');
-            CHECK(computer::details.max == 0 && computer::openAt.right > computer::openAt.left);  // Short text has no scroll bar.
+            CHECK(computer::showing && computer::details.max == 0 && computer::openAt.right > computer::openAt.left);  // Short text has no scroll bar.
             for (const bool stopped : {false, true}) for (const bool pictured : {true, false}) for (int text = 0; text < 4; ++text) {
                 during = "R29 details at " + std::to_string(g.w) + "x" + std::to_string(g.h) + (stopped ? " paused" : " live") + (pictured ? " picture" : " steps") + " text " + std::to_string(text);
                 paused = stopped;

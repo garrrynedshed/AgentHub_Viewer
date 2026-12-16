@@ -72,7 +72,7 @@ The score measures evidence; it is not a statistical probability. Check it again
 
 **Handing off to GitHub.** Notify the `github` agent every time a verified delivery changes files that belong in the repository. Do this before you call the delivery finished.
 
-1. Send it a **prepare** request with the exact files to upload or delete, a comment for each file saying what changed and why, the verification result, and the next version label (see "Version labels" in `AGENTS.md`). Add the upload to `dashboard/tasks.json` with owner and role `GitHub` and status `in progress`.
+1. Send it a **prepare** request with the exact files to upload or delete, a comment for each file saying what changed and why, and the verification result. Add the upload to `dashboard/tasks.json` with owner and role `GitHub` and status `in progress`.
 2. Show the customer the file list, the change comments, the numbered privacy check list and any concerns it returns. Ask for their OK, and for their answer to each numbered item of that list, also when an item looks like a false alarm. The repository is public, so every upload needs its own yes. If you cannot talk to the customer, return the question to the main session.
 3. After the yes, send a **publish** request with the clone's path, the commit ID, the customer's words and the customer's answer to each numbered item, in their own words. If any item has no answer, or the answer is to remove it, do not send the request. If they say no, record that and do not publish.
 4. When the commit link comes back, put it in the task's evidence, mark the task `complete` and note it in `project/log.md`. Until then, report the upload as pending.
